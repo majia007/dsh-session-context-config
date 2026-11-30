@@ -4,12 +4,13 @@
 
 改本插件的界面、抄宿主样式、挑槽位之前读这篇。内容来自对 DSH 源码（`packages/client/*`）的核对，用于**对齐外观**，不是 DSH 官方 API 承诺。
 
-## 0. 先记住四条
+## 0. 先记住五条
 
 1. **类名不可当契约**：DSH 的组件样式走 CSS Modules，产物类名带哈希（例如 `.heroOptions` 编译后是 `an3WzG_heroOptions`，逐版本变化）。能稳定用的只有 **设计 token（`--dsw-*`）** 和 **槽位锚点 `[data-slot="<slot key>"]`**。
 2. **宿主 `ui-primitives` 可以 import**（实证修正，旧断言「拿不到」不成立）：它是平台种子词——`packages/client/web/src/platform.ts` 的 `PLATFORM_MODULES` 含该行，`require` 第一跳命中种子表——任何 client bundle（含本项目手写 `client.js`）都能拿到 `Menu`、图标、`Tooltip`、`Checkbox`、`SegmentedControl` 等。本项目组件仍是自绘（历史设计、已验证），不是拿不到；真正拿不到的是表外 specifier（见第 7 节）。
 3. **本文数值是抄写值**：真正的源头是 DSH 源码（第 6 节源码地图）。宿主升级后如果观感不对，先回源码复核，再同步本文与对应的 `*.module.css`。
 4. **全圆角必须显式退出 superellipse，实心色块禁用 `#fff`**：`corner-shape.css` 给 `*` 套了 `superellipse(1.5)`，`border-radius: 50%` / `999px` 这类不封顶圆角必须在**同一规则里**配 `corner-shape: round`，否则胶囊两端被方化、圆点变超椭圆（宿主有 `ui-theme/tests/corner-shape-styles.client.spec.ts` 全量扫 `packages/`，**插件不在覆盖内、必须自查**）。实心状态色块上的文字用 `--dsw-alias-bg-layer-3` 或 `--dsw-alias-label-primary-foreground`（随主题翻转），抄 `#fff` 深色主题下必错。细节见 2.5。
+5. **页面组件与样式文件配套同名**：一个页面/行组件和它的 CSS Module 用同一个基名——`config-page.tsx` + `config-page.module.css`、`failed-attempt-row.tsx` + `failed-attempt-row.module.css`；不要用 `page.tsx` / `row.tsx` 配 `style.module.css` 这类通用名。原因不止可读性：构建后的样式注入 tag 取「包名 + CSS 文件名」，不同目录的同名文件共用同一个 `<style>` key；注入器遇到同 key 会按文本更新，于是两张表互相覆盖（后求值的改写前一张），样式归属随加载顺序漂移（实测：配置页与失败行两张表都叫 `style.module.css`，配置页样式被整段顶掉）。新增页面时先按页面名建配套样式文件，页面改名时样式文件跟着改。
 
 ## 1. 设计 token（可直接用在我们的 CSS 里）
 
@@ -67,7 +68,7 @@ body {
 - 11–14px 文本一律 `font-size: var(--<前缀>-fs-N, Npx)`（N 取上面四档之一），不要写死。16px 及以上的标题/触屏输入用 `calc(16px + var(--<前缀>-font-boost, 0px))`（结构字号，不参与小字号收缩）。
 - 固定 `line-height` 同步 `calc(Npx + var(--<前缀>-font-boost, 0px))`；正文已经用 `--dsh-content-font-delta` 的行高不要重复加。
 - 下面的几何速查表记的是**宿主抄写值**（13/20、12/22、11/15），都是 14/15px 标准档的设计值；本仓库插件按四档归并，个别控件因此与宿主差 1px（如分组标题行宿主 11/15 → 插件 12/18）。以「同一层级同一档」为先，不为逐像素一致退回写死 px。
-- ⚠️ **漏前缀不报错、不崩，只会静默回退到设计值（字号不缩放）**——这是共享变量方案唯一的陷阱，由每包 `tests/shared-vendored.test.mjs` 的三道门禁兜住（哈希、CSS 变量前缀、产物里的变量名）。
+- ⚠️ **漏前缀不报错、不崩，只会静默回退到设计值（字号不缩放）**——这是共享变量方案唯一的陷阱，由每包 `tests/shared-vendored.test.mjs` 的四道门禁兜住（哈希、CSS 变量前缀、产物里的变量名、注入器更新已有 `<style>`）。
 - `happy-dom` 不解析 `min()`（会把 `min(12px,14px)` 算成 16px）；只用它做结构断言的测试要显式把 `--<前缀>-fs-*` 覆盖成设计值（先例：`dsh-session-context-config/scripts/smoke.mjs`）。
 
 ### 2.1 触发器 chip —— 对应宿主的 `.workspace`（工作区）与 `.seat`（模式）
