@@ -331,11 +331,11 @@
 }
 
 /* 工具行:三列定宽。名字列(名字 + 状态标签 + token 标签)与描述列左缘在所有行
-   对齐;描述完整显示(超宽就折行),不再省略号截断。名字列按「名字上限 + 两枚标签」
-   取宽,名字过长时先省略名字,不挤压标签与后面的列。 */
+   对齐;描述完整显示(超宽就折行),不再省略号截断。延迟行的 token 标签要容下
+   「约 N → M token」两个数,名字列上限因此放宽到 280px;名字过长时先省略名字。 */
 .tool {
   display: grid;
-  grid-template-columns: minmax(160px, 250px) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(160px, 280px) minmax(0, 1fr) auto;
   align-items: start;
   gap: 10px;
   padding: 5px 8px;
@@ -368,7 +368,7 @@
   min-width: 0;
 }
 
-/* 名字行:名字 + 状态标签 + token 标签;来源另起一行,避免挤掉名字。 */
+/* 名字行:名字 + 状态标签 + token 标签(延迟时标签里带两个数);来源另起一行,避免挤掉名字。 */
 .tool .nameLine {
   display: flex;
   align-items: center;

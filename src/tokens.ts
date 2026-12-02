@@ -14,7 +14,7 @@ const LATIN_TOKENS_PER_CHAR = 0.28
 const CJK_CHARS_PER_TOKEN = 1.5
 
 /** 按码点判定是否属于 CJK(含全角标点):这些字符的 token 密度与拉丁不同档。 */
-function isCjk(code: number): boolean {
+export function isCjk(code: number): boolean {
   return (code >= 0x3000 && code <= 0x303f)
     || (code >= 0x3040 && code <= 0x30ff)
     || (code >= 0x3400 && code <= 0x4dbf)

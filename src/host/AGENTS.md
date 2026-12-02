@@ -13,7 +13,7 @@
 | `src/baseline.ts` | 附加规则层：行为契约/卡片回执/不可信下载三段固定提示词 + 可勾选的自定义文本；默认值/归一化/文本快照 |
 | `src/host/baseline-runtime.ts` | 附加规则的 per-agent 注册面：四段注册进 agent scope 遮住全局兜底；根会话读所属档位，子代理沿 `header.parentSession` 跟随根档位 |
 | `src/host/constants.ts` | 状态字面量、组表（含 platform/devtools 拆分）、通道表、运行时上下文清单/order 映射、人设段常量、5 个插件通用默认预设、`LEADING_CONTEXT_KINDS` |
-| `src/tokens.ts` | 面板体量文案唯一的 token 估算器（汉字/全角与拉丁分档）：`/api/state` 的工具目录与 Client 的段/上下文标签共用同一份 |
+| `src/tokens.ts` | 面板体量文案唯一的 token 估算器（汉字/全角与拉丁分档）：`/api/state` 的工具目录与 Client 的段/上下文标签共用同一份；`isCjk` 码点判定另被 Client 的「描述本来就是中文」复用（`isCjkText`） |
 | `src/host/translations.ts` | 工具说明按需翻译：默认模型（`agentDefaultModel`→`llm.prepareCall`）+ 以原始文本为 key 的缓存（独立文件），只供面板显示 |
 | `src/host/state.ts` | 状态文件路径、默认值、**读入归一化**（坏字段静默丢弃，面板与装配不必各自防御） |
 | `src/host/state-store.ts` | 状态存取：加载（含 `context-profile.json` 兼容迁移）/防抖落盘 |
@@ -24,7 +24,7 @@
 | `src/host/ask-shadow.ts` | `ask_user_question` 的档位改写：官方参数结构校验（`parameterStructure`/`ASK_PARAMETER_EXPECTED`）+ 定义组装（`compose`，延迟档位走「占位形态 + 改写执行」）+ agent 作用域同名遮蔽工具的注册与执行分支 |
 | `src/host/environment.ts` | 环境事实的 per-agent 注册与释放（探测一次固定；是否进请求按档位 contexts 过滤） |
 | `src/host/environment-facts.ts` | 环境事实探测（platform/shell/git）与文本渲染 |
-| `src/host/catalog.ts` | agent preset 目录枚举（短时缓存）+ 每个工具附来源标注（把整批工具交给 `sources.ts` 解析） |
+| `src/host/catalog.ts` | agent preset 目录枚举（短时缓存）+ 每个工具附来源标注（把整批工具交给 `sources.ts` 解析）；描述全文下发，并给两份体量（`tokens` 总占用、`deferTokens` 延迟占位） |
 | `src/host/sources.ts` | 工具来源解析：`tools.register` 拦截 + 调用栈定位包名、官方工具目录、入口产物扫描、MCP 命名约定；`/api/state` 的 `sources` 是它的诊断自报告 |
 | `src/host/known-tools.ts` | **生成文件**：DSH 官方「工具名 → 提供包」，来自 checkout 的 `docs/tool-catalog.md`；宿主升级后重跑 `pnpm gen-known-tools` |
 | `src/host/routes.ts` | 五条 HTTP 路由（state/session/preview/assemble/translate，信任栅栏在生成的 `connection-fence.ts`）与快照/预览；快照带 `defaults`（当前插件版本的内置预设模板），`promptCatalog` 干跑装配返回段/上下文正文，`observedChannels` 按档位汇总注入消息 |

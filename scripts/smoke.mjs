@@ -63,6 +63,8 @@ const tools = [
     server: null,
     chars: 100,
     tokens: 80,
+    // 初始占用由 Host 目录直接给（`deferTokens`）:面板不按总占用重算。
+    deferTokens: 30,
     source: { kind: 'plugin', label: '文件工具', detail: '插件：@deepseek-ai/dsh-tool-fs\n判定：DSH 官方工具目录', evidence: 'catalog' },
   },
   { name: 'write', description: 'Create or fully replace a UTF-8 text file.', group: 'files', server: null, chars: 120, tokens: 90 },
@@ -77,7 +79,7 @@ const tools = [
   // MCP 组按 server 分块渲染;跨 server 的共享资源工具 server 为 null,
   // 必须落在组头下的「资源访问」区,否则一块都渲染不到。
   { name: 'list_mcp_resource_templates', description: 'List parameterized resource URI templates from an MCP server.', group: 'mcp', server: null, chars: 60, tokens: 30 },
-  { name: 'list_mcp_resources', description: 'List resources available from an MCP server.', group: 'mcp', server: null, chars: 50, tokens: 25 },
+  { name: 'list_mcp_resources', description: '列出 MCP 服务器中可用的资源。', group: 'mcp', server: null, chars: 15, tokens: 10 },
   { name: 'mcp__docs__search', description: 'Search the docs server.', group: 'mcp', server: 'docs', chars: 90, tokens: 45 },
   { name: 'read_mcp_resource', description: 'Read an MCP resource by URI from the named server.', group: 'mcp', server: null, chars: 70, tokens: 35 },
 ]
@@ -503,6 +505,12 @@ await click([...panel.querySelectorAll('.cp-groupHead [role="tab"]')].find((tab)
 const shiftTag = toolByName('read')?.querySelector('.cp-stateTag')
 check('组改写生效状态时,标签紧跟在工具名右侧', shiftTag?.previousElementSibling?.classList.contains('cp-nm') === true)
 check('标签显示最终状态（延迟）且用告警色调', stateText(toolByName('read')) === '延迟' && shiftTag?.firstElementChild?.getAttribute('data-tone') === 'warning', stateText(toolByName('read')))
+const deferTokenTexts = [...(toolByName('read')?.querySelectorAll('.cp-tokenTag') ?? [])].map((el) => el.textContent)
+check(
+  '延迟生效时把初始占用并进同一枚标签（Host 给的占位成本，不按总占用重算）',
+  deferTokenTexts.length === 1 && deferTokenTexts[0] === '约 80 → 30 token',
+  deferTokenTexts.join('|'),
+)
 check('被改写时 tooltip 说明本行选择', shiftTag?.getAttribute('title')?.includes('本行选择：默认') === true, shiftTag?.getAttribute('title') ?? '')
 check('右侧按钮组旁不再有生效列', toolByName('read')?.querySelector('.cp-shift') === null)
 await click([...(toolByName('read')?.querySelectorAll('[role="tab"]') ?? [])].find((tab) => tab.textContent === '延迟'))
@@ -531,6 +539,13 @@ await click(readRow?.querySelector('.cp-trBtn'))
 check('未知工具可切回原文并记住', readRow?.querySelector('.cp-zhText')?.textContent === 'Read a file' && storedLang().read === 'source')
 await click(readRow?.querySelector('.cp-trBtn'))
 check('再切中文不重复请求', readRow?.querySelector('.cp-zhText')?.textContent === '读取一个文件。' && translateCalls.filter((text) => text === 'Read a file').length === 1)
+const chineseRow = toolByName('list_mcp_resources')
+check(
+  '描述本来就是中文时直接显示、不翻译、不显示「文A」',
+  chineseRow?.querySelector('.cp-zhText')?.textContent === '列出 MCP 服务器中可用的资源。'
+    && chineseRow?.querySelector('.cp-trBtn') === null
+    && !translateCalls.some((text) => text.includes('列出 MCP')),
+)
 
 await click(baselineRows()[0]?.querySelector('.cp-segmentLabel'))
 check('关掉行为契约后按钮进入未保存态', panel.querySelector('.cp-footNote')?.textContent?.includes('未保存') === true)

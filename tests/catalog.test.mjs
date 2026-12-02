@@ -11,6 +11,9 @@ import test from 'node:test'
 
 import { createCatalog } from '../src/host/catalog.ts'
 
+/** 超过 240 字符的描述:目录不能再截断,面板要拿到全文。 */
+const longDescription = 'A long tool description that exercises the full-text delivery path. '.repeat(16)
+
 test('catalog: acquireScope 保留 receiver，目录可用且租约被释放', async () => {
   const notes = []
   const resolvedNames = []
@@ -46,6 +49,11 @@ test('catalog: acquireScope 保留 receiver，目录可用且租约被释放', a
         scopes.push(scope)
         return [
           { name: 'read', description: 'Read a file', parameters: { type: 'object', properties: {} } },
+          {
+            name: 'long_tool',
+            description: longDescription,
+            parameters: { type: 'object', properties: { path: { type: 'string', description: '路径' } } },
+          },
           // tool_search 是自动注入的基础设施,目录/面板不列它。
           { name: 'tool_search', description: '延迟工具检索', parameters: { type: 'object', properties: {} } },
         ]
@@ -66,9 +74,17 @@ test('catalog: acquireScope 保留 receiver，目录可用且租约被释放', a
 
   assert.deepEqual(notes, [])
   assert.deepEqual(scopes, [{ id: 'standard' }])
-  assert.deepEqual(value.tools.map((tool) => tool.name), ['read'])
-  assert.equal(value.tools[0].group, 'files')
-  assert.equal(value.tools[0].source?.label, '文件工具')
-  assert.deepEqual(resolvedNames, ['read'])
+  assert.deepEqual(value.tools.map((tool) => tool.name), ['long_tool', 'read'])
+  const longTool = value.tools[0]
+  const read = value.tools[1]
+  assert.equal(read.group, 'files')
+  assert.equal(read.source?.label, '文件工具')
+  // 描述全文下发(不再截到 240 字符),两份体量都要算:总占用 > 初始占用 > 0。
+  assert.equal(longTool.description, longDescription)
+  assert.ok(longTool.description.length > 240)
+  assert.ok(longTool.tokens > longTool.deferTokens)
+  assert.ok(longTool.deferTokens > 0)
+  assert.ok(read.tokens > 0 && read.deferTokens > 0)
+  assert.deepEqual(resolvedNames, ['long_tool', 'read'])
   assert.equal(disposed, 1)
 })

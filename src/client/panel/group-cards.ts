@@ -1,7 +1,7 @@
 /** 工具行(组卡片的行级构件)。 */
 import { createElement as h, type ReactElement } from 'react'
 import { SegmentedControl, Tag, type TagTone } from '@deepseek-ai/dsh-client-ui-primitives'
-import { effective, formatTokens, ON } from '../state/resolve.ts'
+import { DEFER, deferTokensOf, effective, formatTokens, ON } from '../state/resolve.ts'
 import type { CatalogTool, Profile } from '../contract/types.ts'
 import { TOOL_STATES } from './options.ts'
 import { ToolDescription } from './ToolDescription.ts'
@@ -32,14 +32,18 @@ export function stateTag(effectiveState: string, rowState: string): ReactElement
   )
 }
 
-/** 该工具的估算 token 占用,用默认(描边灰)标签,与状态标签并排。
+/** 体量标签:默认是开启时的总占用;延迟生效时同一枚标签里再带一个初始占用(箭头右侧)。
+ *  合并成一枚是因为名字列宽有限:名字 + 状态 + 两枚标签会把长工具名压成省略号,分两行又显拥挤。
  *  估算值必须带「约 N token」:精确的字符数在别处写作「N 字」,两种口径靠前缀与单位区分。 */
-function tokenTag(tokens: number): ReactElement {
-  return h(
-    'span',
-    { className: styles.tokenTag, title: '工具定义（名字 + 描述 + 参数）的估算占用' },
-    h(Tag, null, `约 ${formatTokens(tokens)} token`),
-  )
+function tokenTag(tokens: number, initial?: number): ReactElement {
+  const total = formatTokens(tokens)
+  const title = initial === undefined
+    ? '总占用：开启时的工具定义（名字 + 描述 + 参数）的估算'
+    : `总占用：开启时约 ${total} token；延迟时实际注入的占位（【延迟】摘要 + 参数类型骨架）约 ${formatTokens(initial)} token`
+  const text = initial === undefined
+    ? `约 ${total} token`
+    : `约 ${total} → ${formatTokens(initial)} token`
+  return h('span', { className: styles.tokenTag, title }, h(Tag, null, text))
 }
 
 /** 工具来源:插件标题优先,拿不到就用包短名;完整依据(包名/入口/判定)在 tooltip 里。 */
@@ -69,7 +73,7 @@ export function toolRow(tool: CatalogTool, profile: Profile, setToolState: (tool
         { className: styles.nameLine },
         h('span', { className: styles.nm, title: tool.name }, tool.name),
         stateTag(state, raw),
-        tokenTag(tool.tokens),
+        tokenTag(tool.tokens, state === DEFER ? deferTokensOf(tool) : undefined),
       ),
       sourceLine(tool),
     ),

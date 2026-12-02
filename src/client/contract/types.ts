@@ -24,6 +24,8 @@ export interface CatalogTool {
   server: string | null
   chars: number
   tokens: number
+  /** 延迟时的初始占用（占位定义估算）；旧 Host 快照没有这个字段。 */
+  deferTokens?: number
   modes?: string[]
   source?: ToolSource
 }

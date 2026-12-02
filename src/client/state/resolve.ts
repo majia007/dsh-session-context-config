@@ -28,6 +28,11 @@ export function effective(profile: Partial<Profile>, tool: { name: string; group
   return ON
 }
 
+/** 延迟时的初始占用:新 Host 在目录里算好;旧快照缺字段时按总占用的 35% 估(历史口径)。 */
+export function deferTokensOf(tool: { tokens: number; deferTokens?: number }): number {
+  return tool.deferTokens ?? Math.max(8, Math.round(tool.tokens * 0.35))
+}
+
 export function statsFor(profile: Partial<Profile>, tools: CatalogTool[], presetToolNames: Set<string> | null) {
   let on = 0
   let defer = 0
@@ -42,7 +47,7 @@ export function statsFor(profile: Partial<Profile>, tools: CatalogTool[], preset
       onTokens += tool.tokens
     } else if (state === DEFER) {
       defer += 1
-      deferTokens += Math.max(8, Math.round(tool.tokens * 0.35))
+      deferTokens += deferTokensOf(tool)
     } else {
       off += 1
     }

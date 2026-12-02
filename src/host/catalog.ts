@@ -1,6 +1,6 @@
 import { GROUPS, SEARCH_TOOL_NAME } from './constants.ts'
 import { estimateTokens } from '../tokens.ts'
-import { groupOf, serverOf } from './tools.ts'
+import { firstSentence, groupOf, placehold, serverOf } from './tools.ts'
 import type { SourceIndex, ToolSource } from './sources.ts'
 import type { HostContext } from '../types.ts'
 
@@ -11,6 +11,8 @@ export interface CatalogTool {
   server: string | null
   chars: number
   tokens: number
+  /** 延迟时的初始占用：占位定义（【延迟】摘要 + 参数类型骨架）的估算 token。 */
+  deferTokens: number
   modes: string[]
   /** 工具来源(谁注册的);解析不出时缺省,面板显示「未识别」。 */
   source?: ToolSource
@@ -28,16 +30,23 @@ export function createCatalog(ctx: HostContext, note: (source: string, error: un
   let catalogCache: { at: number; value: Catalog } | null = null
 
   function toolEntry(schema: { name?: unknown; description?: unknown; parameters?: unknown }): CatalogTool {
+    const name = String(schema.name ?? '')
+    const description = String(schema.description ?? '')
     const parameters = schema.parameters ? JSON.stringify(schema.parameters) : ''
-    const chars = String(schema.name ?? '').length + String(schema.description ?? '').length + parameters.length
+    const chars = name.length + description.length + parameters.length
+    // 延迟占位走运行时同一条构造（占位描述 + 参数骨架），估算才和真机注入对得上。
+    // 摘要按默认规则（描述首句）取：目录跨档位共享，profile.summaries 的自定义摘要不逐档位重算。
+    const placeholder = placehold({ name, description, parameters: schema.parameters }, firstSentence(description) || name)
     return {
-      name: schema.name as string,
-      description: String(schema.description ?? '').slice(0, 240),
-      group: groupOf(String(schema.name ?? '')),
-      server: serverOf(String(schema.name ?? '')),
+      name,
+      // 全文下发：面板要能读完整说明（列宽不够由 CSS 折行），不再截前 N 字符。
+      description,
+      group: groupOf(name),
+      server: serverOf(name),
       chars,
       // 与面板其它体量文案同一个估算器(汉字与拉丁分档),不在工具这里另立一套系数。
-      tokens: estimateTokens(String(schema.name ?? '') + String(schema.description ?? '') + parameters),
+      tokens: estimateTokens(name + description + parameters),
+      deferTokens: estimateTokens(String(placeholder.name) + String(placeholder.description ?? '') + JSON.stringify(placeholder.parameters)),
       modes: [],
     }
   }

@@ -1,8 +1,13 @@
 /**
  * 已知工具的简体中文说明。key 是**原始描述文本**本身:工具/插件升级后描述变了,
  * 这里自然 miss,面板会回落到按需翻译(见 api/translate)。
+ *
+ * 历史 key 是工具目录当时把描述截到 240 字符后收录的:目录现在下发全文,这些条目
+ * 只能靠前缀命中,算「暂用」——调用方拿到 partial 后会在后台补翻全文,结果按全文缓存。
  */
-const BUILTIN_TOOL_TRANSLATIONS: Record<string, string> = {
+import { isCjk } from '../../tokens.ts'
+
+export const BUILTIN_TOOL_TRANSLATIONS: Record<string, string> = {
   "Ask the user a concise question when you need confirmation, a choice, or missing information before proceeding. An answer item with empty selected and no custom means the user skipped that question: continue without it, do not ask it again,": "需要确认、做选择或缺少信息时，向用户提一个简洁的问题。返回项里 selected 为空且没有自定义内容，表示用户跳过该问题：不要再次追问，继续执行。",
   "List every Cordis Inspect Provider currently known to the Host, including local Host Providers and the latest manifests synchronized from the Client. Each entry includes its platform, purpose, read-only methods, and input/output schemas. Ca": "列出 Host 当前已知的所有 Cordis Inspect Provider（含本地 Host Provider 与从 Client 同步的最新清单）。每条包含平台、用途、只读方法及输入/输出 schema。写插件或改配置前先用它列清单，再从结果里选 provider 和 method 给 cordis_inspect_query；不要猜名字。",
   "Run a read-only query declared by an Inspect Provider. platform, provider, and method must come from cordis_inspect_list, and input must satisfy that method's schema. Use this Tool before writing plugin code to read exact Service methods, E": "执行 Inspect Provider 声明的只读查询。platform、provider、method 必须来自 cordis_inspect_list，input 要符合该方法 schema。写插件代码前用它读取准确的服务方法、事件模式、插件 Config schema、工具 schema、主题 token 或实时槽位树；它不能调用业务服务，也不能修改运行时。",
@@ -44,7 +49,32 @@ const BUILTIN_TOOL_TRANSLATIONS: Record<string, string> = {
   "Create or fully replace a UTF-8 text file.": "创建或完整替换一个 UTF-8 文本文件。",
 }
 
-/** 按原始文本查内置译文;没有则 null(交给主动翻译)。 */
-export function builtinTranslation(text: string): string | null {
-  return BUILTIN_TOOL_TRANSLATIONS[text] ?? null
+/** 历史收录 key 的截断长度:目录曾按前 240 字符截断描述,长条目全部正好这么长。 */
+const TRUNCATED_KEY_CHARS = 240
+
+/** 内置译文:命中全文是定稿;命中历史截断前缀算暂用(partial,调用方会再补翻全文)。 */
+export function builtinTranslation(text: string): { text: string; partial: boolean } | null {
+  const exact = BUILTIN_TOOL_TRANSLATIONS[text]
+  if (exact !== undefined) return { text: exact, partial: false }
+  if (text.length > TRUNCATED_KEY_CHARS) {
+    const prefix = BUILTIN_TOOL_TRANSLATIONS[text.slice(0, TRUNCATED_KEY_CHARS)]
+    if (prefix !== undefined) return { text: prefix, partial: true }
+  }
+  return null
+}
+
+/**
+ * 描述本身是否以中文为主:这类文本不需要翻译(第三方工具可以直接用中文写描述),
+ * 面板直接显示、也不渲染「文A」。阈值取非空白字符的一半——技术文本里难免夹工具名、
+ * 参数名、枚举值,按「几乎全中文」判会把它们误判成待翻译。
+ */
+export function isCjkText(text: string): boolean {
+  let cjk = 0
+  let total = 0
+  for (const char of text) {
+    if (/\s/.test(char)) continue
+    total += 1
+    if (isCjk(char.codePointAt(0) ?? 0)) cjk += 1
+  }
+  return total > 0 && cjk * 2 >= total
 }
