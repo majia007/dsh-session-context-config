@@ -660,7 +660,7 @@ function packageOfSpecifier(spec: string): string {
   return spec.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]
 }
 
-/** 包短名:去掉 scope,`@jia-tools/dsh-session-bridge` 显示为 `dsh-session-bridge`。 */
+/** 包短名:去掉 scope,`@jia-tools/dsh-workspace-mods` 显示为 `dsh-workspace-mods`。 */
 function shortPackage(pkg: string): string {
   return pkg.startsWith('@') ? pkg.split('/').slice(1).join('/') : pkg
 }

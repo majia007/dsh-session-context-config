@@ -148,7 +148,7 @@ body {
 
 正文（body 里的内容）约定：
 
-- **不要再套一层带左右内边距的卡片**：24px 已是宿主缩进，里面再加 10/12px 会变成 34–36px，和宿主弹窗明显不一样（`dsh-workspace-sidebar` 的快速归档弹窗踩过）。只有需要滚动或分组时才用边框/底色，且左右不为装饰再加内边距（整块的滚动交给 `contentClassName`）。
+- **不要再套一层带左右内边距的卡片**：24px 已是宿主缩进，里面再加 10/12px 会变成 34–36px，和宿主弹窗明显不一样（`dsh-workspace-mods` 的快速归档弹窗踩过）。只有需要滚动或分组时才用边框/底色，且左右不为装饰再加内边距（整块的滚动交给 `contentClassName`）。
 - 说明句 14/22 `label-secondary`（`RiskConfirmation`）；列表 13/20 `label-primary`、`padding-left:18px`、`<li>` 允许换行（`ui-workspace` 的 `.archiveActivity`）；状态行 12/18 `label-secondary`；错误 12/18 错误色（重命名对话框的 `.renameError`）。
 - **正文块间距**：块与块之间 12px（宿主在 8–16 之间取值：列表到其后的错误/状态 8、主体段之间 16，本仓库统一取 12）；字段内「标签 → 控件」6px（`settings-form`）；不要给单个块再加 `margin-top` 把间距叠成 20+。
 - 输入框两种既有形态，按场景二选一、不要自造第三套：对话框内单行输入 44 高 / `padding:7px 14px` / `radius-lg` / 14px（重命名会话）；表单字段 34 高 / `padding:0 12px` / `radius-md` / 13px + 底色 `bg-layer-3`（`settings-form`）。简单控件优先直接用 `Input`（32 高 / 14-22 / `bg-layer-1` / `radius-md`），它的 `className` 落在包裹层上、只用来定宽。**数字输入用 `type="text"` + `inputMode="numeric"`**（宿主 `settings-form` 口径），不用 `type="number"`：后者会带出各平台的步进器、并让滚轮/本地化数字影响取值，合法性由调用方的解析规则自己判。
