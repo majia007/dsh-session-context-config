@@ -1,6 +1,6 @@
 /** 配置卡片:按最终请求里的消息分卡;system 卡内每段单独开关。 */
 import { createElement as h, Fragment, useState, type ReactElement, type ReactNode } from 'react'
-import { BASELINE_TEXT } from '../../baseline.ts'
+import { BASELINE_SECTION_NAME, BASELINE_TEXT } from '../../baseline.ts'
 import { estimateTokens } from '../../tokens.ts'
 import { formatTokens, OFF } from '../state/resolve.ts'
 import type { AskToolStatus, ChannelPreview, ObservedChannel, Profile, PromptContextState, Snapshot } from '../contract/types.ts'
@@ -31,12 +31,8 @@ function tokensOf(text: string | undefined, fullChars?: number, truncated?: bool
 type SectionEntry = Snapshot['sections'][number]
 
 /** 附加规则由当前档位的 `profile.baseline` 控制,在列表末尾单独渲染,不进 `profile.sections`。 */
-const BASELINE_NAMES = new Set([
-  'session-context-config:contract',
-  'session-context-config:card-receipt',
-  'session-context-config:untrusted-files',
-  'session-context-config:custom-text',
-])
+// 名字直接从段常量派生:新增一段漏加这里,它会在段列表里多出一行(与附加规则区重复)。
+const BASELINE_NAMES = new Set(Object.values(BASELINE_SECTION_NAME))
 
 function MessageCard({ role, title, note, children }: {
   role: 'developer' | 'user'
@@ -62,7 +58,7 @@ function MessageCard({ role, title, note, children }: {
   )
 }
 
-/** 分区小标题 + 说明 + 分割线:用于区分本插件附加内容与工具目录。 */
+/** 分区小标题 + 说明 + 分割线:用于区分额外注入与工具目录。 */
 export function SectionHeading({ title, desc }: { title: string; desc: string }): ReactElement {
   return h(
     'div',
@@ -115,8 +111,9 @@ function SegmentRow({ checked, onChange, title, desc, meta, disabled, tooltip }:
 }
 
 function baselineRows(profile: Profile, patchBaseline: (key: string, value: boolean | string) => void): ReactElement[] {
-  const rows: Array<{ key: 'contract' | 'cardReceipt' | 'untrustedFiles'; label: string; name: string; desc: string; text: string }> = [
+  const rows: Array<{ key: 'contract' | 'contextBudget' | 'cardReceipt' | 'untrustedFiles'; label: string; name: string; desc: string; text: string }> = [
     { key: 'contract', label: '行为契约', name: 'session-context-config:contract', desc: '不可逆动作先确认、如实汇报、信息足够就行动、跟随周边风格等 6 条。', text: BASELINE_TEXT.contract },
+    { key: 'contextBudget', label: '上下文与长任务', name: 'session-context-config:context-budget', desc: '说明 DSH 会自动压缩上下文；大任务改用计划文件续接，不为省上下文而缩工减项。', text: BASELINE_TEXT.contextBudget },
     { key: 'cardReceipt', label: '卡片回执', name: 'session-context-config:card-receipt', desc: 'UI 已渲染卡片时只回一句确认，不复述字段；失败仍给细节。', text: BASELINE_TEXT.cardReceipt },
     { key: 'untrustedFiles', label: '不可信下载', name: 'session-context-config:untrusted-files', desc: '隔离目录、路径传参、python -I 三条读取规则。', text: BASELINE_TEXT.untrustedFiles },
   ]
@@ -339,8 +336,8 @@ export function SystemMessageCard({ profile, patch, patchBaseline, sections }: {
     },
     ...sectionRows,
     h(SectionHeading, {
-      title: '本插件附加 · 本档位',
-      desc: '以下 4 项由 dsh-session-context-config 额外加入，不属于 DSH 自带提示词；只对当前档位的根会话生效，子代理跟随所属根会话的档位。悬停各行可查看注入的完整文本。',
+      title: '额外注入',
+      desc: '以下各项由 dsh-session-context-config 额外加入，不属于 DSH 自带提示词；只对当前档位的根会话生效，子代理跟随所属根会话的档位。悬停各行可查看注入的完整文本。',
     }),
     ...baselineRows(profile, patchBaseline),
   )

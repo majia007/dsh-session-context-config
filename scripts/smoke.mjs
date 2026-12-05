@@ -84,7 +84,7 @@ const tools = [
   { name: 'read_mcp_resource', description: 'Read an MCP resource by URI from the named server.', group: 'mcp', server: null, chars: 70, tokens: 35 },
 ]
 const personaSlot = () => ({ enabled: true, override: false, text: '' })
-const baselineFlags = (on = true) => ({ contract: on, cardReceipt: on, untrustedFiles: on, custom: false, customText: '' })
+const baselineFlags = (on = true) => ({ contract: on, contextBudget: on, cardReceipt: on, untrustedFiles: on, custom: false, customText: '' })
 const profile = (id, name, description, baseline = baselineFlags()) => ({
   // plan:policy 用来覆盖「已知、已关闭、但当前装配里没有出现」的段:它必须仍然
   // 可重新开启,但 meta 要明确是「已关闭 · 当前未出现」。
@@ -100,7 +100,7 @@ const snapshot = {
   defaults: [profile('pi', 'PI', '模拟 Pi', baselineFlags(false)), profile('chat', 'Chat', '仅聊天', baselineFlags(false))],
   lastUsedId: 'standard',
   sessions: { s1: 'standard' },
-  baseline: { contract: true, cardReceipt: true, untrustedFiles: true, custom: false, customText: '' },
+  baseline: { contract: true, contextBudget: true, cardReceipt: true, untrustedFiles: true, custom: false, customText: '' },
   presets: [{ id: 'standard', name: '标准模式', tools }],
   defaultPreset: 'standard',
   tools,
@@ -389,6 +389,7 @@ const expectedOrder = [
   'app:web-surface',
   'deployment:persona-suffix',
   'session-context-config:contract',
+  'session-context-config:context-budget',
   'session-context-config:card-receipt',
   'session-context-config:untrusted-files',
   'session-context-config:custom-text',
@@ -396,23 +397,24 @@ const expectedOrder = [
 check('顺序=实际装配顺序（identity 最前、人设后缀收尾、附加规则最后）', orderNames.join('>') === expectedOrder.join('>'), orderNames.join('>'))
 const planRow = segmentRows().find((row) => row.textContent?.includes('plan:policy'))
 check('已关闭且当前未出现的段标明「已关闭 · 当前未出现」', planRow?.textContent?.includes('已关闭 · 当前未出现') === true, planRow?.textContent ?? '')
-const baselineHeading = [...systemCard.querySelectorAll('.cp-sectionTitle')].find((el) => el.textContent.includes('本插件附加'))
-check('附加规则上方有「本插件附加」小标题与说明', baselineHeading?.nextElementSibling?.textContent?.includes('不属于 DSH 自带') === true)
+const baselineHeading = [...systemCard.querySelectorAll('.cp-sectionTitle')].find((el) => el.textContent.includes('额外注入'))
+check('附加规则上方有「额外注入」小标题与说明', baselineHeading?.nextElementSibling?.textContent?.includes('不属于 DSH 自带') === true)
 check('每个段行都是 checkbox 前置 + 说明', segmentRows().every((row) => row.firstElementChild?.matches('input[type="checkbox"]') === true && row.querySelector('.cp-segmentDesc') !== null))
 
-const baselineLabels = ['行为契约', '卡片回执', '不可信下载', '自定义文本']
+const baselineLabels = ['行为契约', '上下文与长任务', '卡片回执', '不可信下载', '自定义文本']
 const baselineRows = () => baselineLabels.map(rowByText)
-const fixedBaselineRows = () => baselineLabels.slice(0, 3).map(rowByText)
-check('附加规则前三段各是一行且默认全开', fixedBaselineRows().every((row) => row?.querySelector('input[type="checkbox"]')?.checked === true))
+const fixedBaselineRows = () => baselineLabels.slice(0, 4).map(rowByText)
+check('附加规则前四段各是一行且默认全开', fixedBaselineRows().every((row) => row?.querySelector('input[type="checkbox"]')?.checked === true))
 check('附加规则行标了本档位', baselineRows().every((row) => row?.textContent?.includes('本档位')))
-check('附加规则排在所有段之后', segmentRows().slice(-4).every((row, index) => row.querySelector('.cp-segmentLabel')?.textContent?.includes(baselineLabels[index]) === true))
+check('附加规则排在所有段之后', segmentRows().slice(-5).every((row, index) => row.querySelector('.cp-segmentLabel')?.textContent?.includes(baselineLabels[index]) === true))
 const tabByText = (label) => [...panel.querySelectorAll('.cp-profileTabs [role="tab"]')].find((tab) => tab.textContent === label)
 await click(tabByText('精简'))
 check('附加规则按档位读取（精简全关）', fixedBaselineRows().every((row) => row?.querySelector('input[type="checkbox"]')?.checked === false))
 await click(tabByText('完整'))
 check('切回完整恢复本档位勾选', fixedBaselineRows().every((row) => row?.querySelector('input[type="checkbox"]')?.checked === true))
-check('三段固定文本的 tooltip 是注入全文且保留换行', (
+check('四段固定文本的 tooltip 是注入全文且保留换行', (
   rowByText('行为契约')?.getAttribute('title')?.includes('## 工作契约\n\n- 不可逆') === true &&
+  rowByText('上下文与长任务')?.getAttribute('title')?.includes('## 上下文与长任务\n\nDSH 会在接近上限时') === true &&
   rowByText('卡片回执')?.getAttribute('title')?.includes('## 工具卡片\n\n- 工具结果注明') === true &&
   rowByText('不可信下载')?.getAttribute('title')?.includes('## 不可信下载\n\n把每个下载') === true
 ))

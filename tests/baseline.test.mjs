@@ -13,6 +13,7 @@ import test from 'node:test'
 
 import {
   BASELINE_DEFAULTS,
+  BASELINE_SECTION_NAME,
   BASELINE_TEXT,
   baselineSections,
   normalizeBaseline,
@@ -23,12 +24,22 @@ function tempDir(prefix) {
   return mkdtempSync(join(tmpdir(), prefix))
 }
 
-test('默认:三段全开、自定义关闭且文本为空;缺字段回落,非布尔/非字符串被忽略', () => {
+test('默认:四段全关、自定义文本为空;缺字段回落,非布尔/非字符串被忽略', () => {
   assert.deepEqual(normalizeBaseline(undefined), { ...BASELINE_DEFAULTS, customText: '' })
   assert.deepEqual(normalizeBaseline({ contract: false }), { ...BASELINE_DEFAULTS, contract: false, customText: '' })
-  assert.equal(normalizeBaseline({ contract: 'off' }).contract, true)
+  assert.equal(normalizeBaseline({ contract: 'off' }).contract, false)
+  assert.equal(normalizeBaseline({ contextBudget: 'off' }).contextBudget, false)
+  assert.equal(normalizeBaseline({ cardReceipt: 1 }).cardReceipt, false)
   assert.equal(normalizeBaseline({ customText: 42 }).customText, '')
   assert.equal(normalizeBaseline({ customText: 'x'.repeat(30000) }).customText.length, 20000)
+})
+
+test('显式勾开才注入：全关时四段固定文本都为空', () => {
+  const sections = baselineSections(() => ({ ...BASELINE_DEFAULTS }))
+  for (const key of ['contract', 'contextBudget', 'cardReceipt', 'untrustedFiles']) {
+    const section = sections.find((entry) => entry.name === BASELINE_SECTION_NAME[key])
+    assert.equal(section?.text(), '', `${key} 默认关闭`)
+  }
 })
 
 test('契约覆盖六条要求，且不含本机路径或用户名', () => {
@@ -59,15 +70,35 @@ test('卡片回执只限制成功回执，失败仍要细节', () => {
   assert.match(BASELINE_TEXT.cardReceipt, /失败细节不受此限/)
 })
 
+test('上下文与长任务：声明自动压缩、禁止为省上下文缩工、用临时目录计划文件续接', () => {
+  const text = BASELINE_TEXT.contextBudget
+  assert.match(text, /自动压缩较早历史/)
+  assert.match(text, /不必为省上下文缩减范围或跳过验证/)
+  assert.match(text, /系统临时目录/)
+  assert.match(text, /\$env:TEMP/)
+  assert.match(text, /带时间戳/)
+  assert.match(text, /压缩后先读它/)
+  // 触发条件是「上下文已高 + 后面还有很多活」双条件,小任务不该建文件。
+  assert.match(text, /上下文已占用较多、且后面还有大量任务时才写计划文件/)
+  assert.match(text, /小任务不建/)
+  // 不描述压缩后保留了什么:模型会去验证这个细节,反而偏离当前任务。
+  assert.doesNotMatch(text, /摘要替换原文|只留最近一段/)
+  // 文件名必须带唯一性规则:只写死一个名字会让并行会话互相覆盖。
+  assert.doesNotMatch(text, /`dsh-plan\.md`/)
+  // 这段是行为提醒、不是手册:超过约 260 字符就该拆条精简,别让它长回去。
+  assert.ok(text.length <= 260, `上下文段过长了（${text.length} 字符）`)
+})
+
 test('段按开关返回文本，关闭时为空串（装配层丢弃空段）', () => {
-  let baseline = { ...BASELINE_DEFAULTS }
+  let baseline = { contract: true, contextBudget: true, cardReceipt: true, untrustedFiles: true, custom: false, customText: '' }
   const sections = baselineSections(() => baseline)
-  assert.equal(sections.length, 4)
+  assert.equal(sections.length, 5)
   for (const section of sections) assert.equal(section.interpolate, false)
   assert.equal(sections[0].text(), BASELINE_TEXT.contract)
+  assert.equal(sections[1].text(), BASELINE_TEXT.contextBudget)
   baseline = { ...baseline, contract: false }
   assert.equal(sections[0].text(), '')
-  assert.equal(sections[1].text(), BASELINE_TEXT.cardReceipt)
+  assert.equal(sections[2].text(), BASELINE_TEXT.cardReceipt)
 })
 
 test('自定义文本:勾选才注入,换行原样保留,纯空白视同空段', () => {
@@ -94,7 +125,9 @@ test('段顺序排在部署段之后（附加规则收尾），且互不重复',
 
 test('complete 合并已移除：附加规则只作为全局段存在', () => {
   assert.equal(Object.hasOwn(BASELINE_DEFAULTS, 'inCompletePrompt'), false)
-  assert.equal(normalizeBaseline({ inCompletePrompt: false }).contract, true)
+  // 不拿默认值当锚:旧字段读入后既不出现、也不影响任何现有开关。
+  assert.equal(Object.hasOwn(normalizeBaseline({ inCompletePrompt: false }), 'inCompletePrompt'), false)
+  assert.equal(normalizeBaseline({ inCompletePrompt: false }).contract, BASELINE_DEFAULTS.contract)
 })
 
 test('环境事实格式：仓库/非仓库/探测失败三态', () => {

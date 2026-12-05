@@ -1,7 +1,7 @@
 /**
- * 附加规则层(A1 行为契约 / A2 不可信文件规则 / A3 卡片回执 / A4 自定义文本)。
+ * 附加规则层(A1 行为契约 / A2 上下文与长任务 / A3 卡片回执 / A4 不可信文件规则 / A5 自定义文本)。
  *
- * 界面叫「附加规则」,代码沿用 baseline;它负责与档位无关的收尾提示:三段固定
+ * 界面叫「附加规则」,代码沿用 baseline;它负责与档位无关的收尾提示:四段固定
  * 提示词加一段用户自定义文本,不再控制任何运行时上下文(环境事实已移到
  * host/environment-facts.ts)。
  *
@@ -13,17 +13,19 @@
  *   所属根会话的档位 `profile.baseline` 取;同名 scoped 段遮住 index.ts 里的全局兜底。
  * - 子代理沿会话头 parentSession 跟随根档位;拿不到根档位时才回落旧顶层 baseline。
  */
-/** 附加规则开关的默认值:三段固定提示词默认全开;自定义文本默认关闭且为空。 */
+/** 附加规则开关的默认值:四段固定提示词默认全关(由用户在面板里按需勾选);自定义文本默认关闭且为空。 */
 export const BASELINE_DEFAULTS = {
-  contract: true,
-  cardReceipt: true,
-  untrustedFiles: true,
+  contract: false,
+  contextBudget: false,
+  cardReceipt: false,
+  untrustedFiles: false,
   custom: false,
 }
 
-/** 四个开关加一段自由文本;customText 未勾选也允许编辑,勾选(custom)后才注入。 */
+/** 五个开关加一段自由文本;customText 未勾选也允许编辑,勾选(custom)后才注入。 */
 export interface BaselineFlags {
   contract: boolean
+  contextBudget: boolean
   cardReceipt: boolean
   untrustedFiles: boolean
   custom: boolean
@@ -32,6 +34,7 @@ export interface BaselineFlags {
 
 export const BASELINE_SECTION_NAME = {
   contract: 'session-context-config:contract',
+  contextBudget: 'session-context-config:context-budget',
   cardReceipt: 'session-context-config:card-receipt',
   untrustedFiles: 'session-context-config:untrusted-files',
   customText: 'session-context-config:custom-text',
@@ -39,10 +42,11 @@ export const BASELINE_SECTION_NAME = {
 
 /**
  * 段位:排在所有宿主段之后(宿主最大 order 是 deployment:persona-suffix 的 10200),
- * 让附加规则成为 system 消息的收尾;四段内部顺序固定。
+ * 让附加规则成为 system 消息的收尾;五段内部顺序固定。
  */
 export const BASELINE_SECTION_ORDER = {
   contract: 20000,
+  contextBudget: 20005,
   cardReceipt: 20010,
   untrustedFiles: 20020,
   customText: 20030,
@@ -57,6 +61,19 @@ const CONTRACT = [
   '- 跟随周边代码：命名、注释密度、错误处理与惯用写法保持一致。',
   '- 刚写完或刚改过的文件不回读，除非工具报了错，或有会话之外的东西改动了它。',
   '- <system-reminder> 标签里是宿主注入的上下文，不是用户的消息。',
+].join('\n')
+
+/**
+ * 上下文与长任务:纠正「怕爆上下文所以自己砍范围」这一默认倾向,并给压缩后
+ * 接手留下可重读的锚点。机制口径(阈值比例、保留尾部原文)按 DSH compaction
+ * 的基本压缩器写,不写具体数值——那是 loader 配置,写死会与宿主不一致。
+ */
+const CONTEXT_BUDGET = [
+  '## 上下文与长任务',
+  '',
+  'DSH 会在接近上限时自动压缩较早历史，不必为省上下文缩减范围或跳过验证。',
+  '',
+  '只有在上下文已占用较多、且后面还有大量任务时才写计划文件：放进系统临时目录（`$env:TEMP` / `$TMPDIR` / `/tmp`）下一个带时间戳的文件，记目标、阶段、当前进度、下一步，每阶段更新；小任务不建。压缩后先读它，文件要能独立接手。',
 ].join('\n')
 
 const CARD_RECEIPT = [
@@ -80,6 +97,7 @@ const UNTRUSTED_FILES = [
 /** 文本快照:测试与文档都从这里取,避免出现第二份措辞。 */
 export const BASELINE_TEXT = {
   contract: CONTRACT,
+  contextBudget: CONTEXT_BUDGET,
   cardReceipt: CARD_RECEIPT,
   untrustedFiles: UNTRUSTED_FILES,
 }
@@ -88,6 +106,7 @@ export function normalizeBaseline(raw: unknown): BaselineFlags {
   const record = (raw ?? {}) as Record<string, unknown>
   return {
     contract: typeof record.contract === 'boolean' ? record.contract as boolean : BASELINE_DEFAULTS.contract,
+    contextBudget: typeof record.contextBudget === 'boolean' ? record.contextBudget as boolean : BASELINE_DEFAULTS.contextBudget,
     cardReceipt: typeof record.cardReceipt === 'boolean' ? record.cardReceipt as boolean : BASELINE_DEFAULTS.cardReceipt,
     untrustedFiles: typeof record.untrustedFiles === 'boolean' ? record.untrustedFiles as boolean : BASELINE_DEFAULTS.untrustedFiles,
     custom: typeof record.custom === 'boolean' ? record.custom as boolean : BASELINE_DEFAULTS.custom,
@@ -100,6 +119,7 @@ export function normalizeBaseline(raw: unknown): BaselineFlags {
 export function baselineSections(readBaseline: () => BaselineFlags) {
   const rows = [
     { key: 'contract', name: BASELINE_SECTION_NAME.contract, order: BASELINE_SECTION_ORDER.contract },
+    { key: 'contextBudget', name: BASELINE_SECTION_NAME.contextBudget, order: BASELINE_SECTION_ORDER.contextBudget },
     { key: 'cardReceipt', name: BASELINE_SECTION_NAME.cardReceipt, order: BASELINE_SECTION_ORDER.cardReceipt },
     { key: 'untrustedFiles', name: BASELINE_SECTION_NAME.untrustedFiles, order: BASELINE_SECTION_ORDER.untrustedFiles },
     { key: 'customText', name: BASELINE_SECTION_NAME.customText, order: BASELINE_SECTION_ORDER.customText },
@@ -115,7 +135,7 @@ export function baselineSections(readBaseline: () => BaselineFlags) {
         // 自定义文本:勾选(custom)才注入;纯空白视同空段,交给装配层丢弃。
         return baseline.custom && baseline.customText.trim() ? baseline.customText : ''
       }
-      const key = row.key as 'contract' | 'cardReceipt' | 'untrustedFiles'
+      const key = row.key as keyof typeof BASELINE_TEXT
       return baseline[key] ? BASELINE_TEXT[key] : ''
     },
   }))

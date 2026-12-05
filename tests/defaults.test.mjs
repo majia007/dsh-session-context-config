@@ -42,10 +42,12 @@ test('默认预设：完整/精简/极简使用插件通用值，不是用户当
   assert.equal(minimal.contexts['working-directory:current'], undefined)
   // MCP 组关闭会隐藏三个资源访问工具,段正文点名它们 → 段必须一起关。
   assert.equal(minimal.sections['mcp-resource-servers'], false, 'MCP 组关闭时资源段也要关')
+  // 附加规则是用户偏好,内置模板一律全关;用户在自己档位里勾开后才是开。
   for (const profile of [full, lean, minimal]) {
-    assert.equal(profile.baseline.contract, true)
-    assert.equal(profile.baseline.cardReceipt, true)
-    assert.equal(profile.baseline.untrustedFiles, true)
+    assert.equal(profile.baseline.contract, false)
+    assert.equal(profile.baseline.contextBudget, false)
+    assert.equal(profile.baseline.cardReceipt, false)
+    assert.equal(profile.baseline.untrustedFiles, false)
     assert.equal(profile.baseline.custom, false)
   }
 })
@@ -62,6 +64,7 @@ test('默认预设：Chat 保持全关', () => {
   assert.equal(chat.channels.workspaceInstructions, OFF)
   assert.equal(chat.channels.timeContext, OFF)
   assert.equal(chat.baseline.contract, false)
+  assert.equal(chat.baseline.contextBudget, false)
   assert.equal(chat.baseline.custom, false)
 })
 
@@ -124,6 +127,7 @@ test('默认预设：Pi 只注入六个核心工具，其余全部关闭', () =>
   assert.equal(pi.prompt.prefix.text, PI_PROMPT)
   assert.deepEqual(pi.prompt.suffix, { enabled: false, override: false, text: '' }, 'Pi 的后缘人设关闭')
   assert.equal(pi.baseline.contract, false)
+  assert.equal(pi.baseline.contextBudget, false)
   assert.equal(pi.baseline.cardReceipt, false)
   assert.equal(pi.baseline.untrustedFiles, false)
   // 行为改写开关默认全部关闭：新装的档位保持宿主默认行为。

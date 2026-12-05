@@ -1,7 +1,7 @@
 /**
  * 附加规则按档位 + 子代理跟随根档位的契约：
  * - 旧顶层 baseline 只在档位缺 baseline 时复制进来,已有档位值不覆盖;
- * - agent 作用域注册四段,文本读所属根会话的档位 baseline;
+ * - agent 作用域注册五段,文本读所属根会话的档位 baseline;
  * - 子代理沿 parentSession 找根;找不到根档位时才回落顶层兜底。
  */
 import assert from 'node:assert/strict'
@@ -12,7 +12,7 @@ import { createBaselineRuntime } from '../src/host/baseline-runtime.ts'
 import { createSessionKit } from '../src/host/sessions.ts'
 import { normalizeState } from '../src/host/state.ts'
 
-const off = () => ({ contract: false, cardReceipt: false, untrustedFiles: false, custom: false, customText: '' })
+const off = () => ({ contract: false, contextBudget: false, cardReceipt: false, untrustedFiles: false, custom: false, customText: '' })
 
 test('baseline:旧顶层复制进缺失档位,已有档位值保留', () => {
   const state = normalizeState({
@@ -20,11 +20,11 @@ test('baseline:旧顶层复制进缺失档位,已有档位值保留', () => {
     baseline: off(),
     profiles: [
       { id: 'a' },
-      { id: 'b', baseline: { contract: true, cardReceipt: true, untrustedFiles: true, custom: false, customText: 'x' } },
+      { id: 'b', baseline: { contract: true, contextBudget: true, cardReceipt: true, untrustedFiles: true, custom: false, customText: 'x' } },
     ],
   })
   assert.deepEqual(state.profiles[0].baseline, off())
-  assert.deepEqual(state.profiles[1].baseline, { contract: true, cardReceipt: true, untrustedFiles: true, custom: false, customText: 'x' })
+  assert.deepEqual(state.profiles[1].baseline, { contract: true, contextBudget: true, cardReceipt: true, untrustedFiles: true, custom: false, customText: 'x' })
   assert.deepEqual(state.baseline, off())
 })
 
@@ -43,7 +43,7 @@ test('baseline runtime:根档位取值,子代理跟随根会话', () => {
   const kit = createSessionKit(ctx, () => {})
   const profile = {
     id: 'full',
-    baseline: { contract: true, cardReceipt: false, untrustedFiles: true, custom: false, customText: 'hello' },
+    baseline: { contract: true, contextBudget: true, cardReceipt: false, untrustedFiles: true, custom: false, customText: 'hello' },
   }
   const profiles = {
     applied: new Map([['root', { profileId: 'full' }]]),
@@ -80,10 +80,11 @@ test('baseline runtime:根档位取值,子代理跟随根会话', () => {
 
   assert.deepEqual(runtime.baselineFor(sub), profile.baseline)
   assert.deepEqual(runtime.baselineFor(orphan), off())
-  assert.equal(root.sections.length, 4)
-  assert.equal(sub.sections.length, 4)
+  assert.equal(root.sections.length, 5)
+  assert.equal(sub.sections.length, 5)
   const textOf = (agentValue, name) => agentValue.sections.find((section) => section.name === name)?.text({})
   assert.equal(textOf(root, 'session-context-config:contract'), BASELINE_TEXT.contract)
+  assert.equal(textOf(root, 'session-context-config:context-budget'), BASELINE_TEXT.contextBudget)
   assert.equal(textOf(root, 'session-context-config:card-receipt'), '')
   assert.equal(textOf(root, 'session-context-config:untrusted-files'), BASELINE_TEXT.untrustedFiles)
   assert.equal(textOf(sub, 'session-context-config:contract'), BASELINE_TEXT.contract)

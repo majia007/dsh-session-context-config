@@ -29,7 +29,7 @@ dsh plugin --profile <profile> add @jia-tools/dsh-session-context-config
   },
   contexts: { 'harness:source': false },                    // 运行时上下文逐项开关：只记关掉的项
   sections: { 'harness:source': false },                    // system 段逐项开关：只记关掉的项
-  baseline: { contract: true, cardReceipt: true, untrustedFiles: true, custom: false, customText: '' }, // 本档位的附加规则
+  baseline: { contract: true, contextBudget: true, cardReceipt: true, untrustedFiles: true, custom: false, customText: '' }, // 本档位的附加规则
   channels: { timeContext: 'off' },                         // 可选：请求层拦截注入通道
   injectDuplicateSkills: true,                              // 可选：注入重复触发的 skill；false = 同一份正文不再重复注入
   injectedFirst: false,                                     // 可选：注入消息排到用户消息之前（默认保持宿主顺序）
@@ -95,7 +95,7 @@ server = 关闭       → 关闭
 | Pi | 参考 Pi 设计理念的精简档位：`read` / `write` / `edit` / `pwsh` / `read_image` / `skill` 强制开启（技能目录随会话注入、正文按需加载），其余 12 个组关闭，只有 MCP 组（含三个共享资源工具）保持延迟、经 `tool_search` 按需加载 | 前置人设使用 Pi 风格提示词（首行声明由哪个模型驱动、运行在 DeepSeek Harness），后缘人设关闭；关闭 DSH 身份、源码、Web、文件引用段；保留 MCP 资源段 |
 
 - **完整 / 精简** 沿用部署人设；**极简** 使用 `MINIMAL_PROMPT`；**Chat** 两个槽位都关闭；**Pi** 前置用 Pi 风格提示词（首行声明 `powered by the {{model}} model` 与运行在 DeepSeek Harness），后缘关闭。
-- **baseline**：完整/精简/极简默认三段固定提示词开、自定义文本关；Chat/PI 默认全关。这是模板值，已安装档位以状态文件里的 `baseline` 为准。
+- **baseline**：所有内置预设默认全关（四段固定提示词与自定义文本都不注入）。附加规则是用户偏好而非档位语义，用哪个档位就自己在面板里勾；这是模板值，已安装档位以状态文件里的 `baseline` 为准。
 - **Chat** 是「只聊天」模板：所有工具与运行时上下文关闭，适合纯对话。
 - **Pi** 档位参考 Pi 的设计理念做精简运行时，不逐项复刻：直接可见的工具只有 `read/write/edit/pwsh/read_image/skill`（用工具级「开启」压过组的「关闭」），其余 12 个组**全部关闭**——不进 tools 数组、不占位、`tool_search` 也加载不到。唯一的延迟组是 MCP：对应 Pi 内置 MCP 的 deferred 暴露，工具默认不声明、需要时经 `tool_search` 取完整定义，`tool_search` 因此照常自动注入；MCP 组同时收三个共享资源工具（`list_mcp_resources` / `list_mcp_resource_templates` / `read_mcp_resource`），随组延迟——宿主 `mcp-resource-servers` 段会点名这三个工具，关掉它们就成了「提示词要求调用不存在的工具」。技能走「目录注入 + 正文按需加载」（`skill-catalog` 目录消息 + `skill` 工具；DSH 的技能目录不带路径，正文经 `skill` 工具加载），且同一份正文不重复注入（`injectDuplicateSkills: false`）。提示词只保留身份行与行为规则、不列工具清单——工具说明由 tools 数组与 `tool:*` 引导段自动注入，首行声明由当前模型驱动、运行在 DeepSeek Harness（`{{model}}` 由人设占位符按当前模型展开）；Pi `read` 的图片能力在 DSH 拆成独立的 `read_image`。保留的工具仍有 `tool:*` 引导段（强绑定工具状态，不能按档位单独关），沙箱/审批照常生效。
 - **新建档位**：直接点按钮使用「全启用」模板（所有组/工具/上下文/段默认注入）；悬停按钮出现下拉，列出当前插件版本的 5 个内置预设，选中后复制成 `custom-*` 新档位。两种方式都只改面板草稿，保存前不写状态文件，也不会切换当前会话的档位。
@@ -116,7 +116,7 @@ server = 关闭       → 关闭
 - **MCP 服务器指令段（`mcp:<server>` / `mcp:<server>:tools`）不在这里配置**：它们跟随下面「工具目录」里 MCP 组与对应 server 的状态——server 隐藏（或 MCP 组关闭）时 Host 自动从装配里移除，server 恢复（开启/延迟）时自动回来。延迟只改工具的加载方式，服务器指令是使用说明，照常注入（与 `tool:*` 的延迟处理一致）。面板不列这些行。
 - **条件段**：MCP 资源服务器、PTC 模式（`tools:ptc-only` / `tools:sdk`）、计划模式（`plan:policy`）、团队协作（`team:policy`）、浏览器 / Computer Use 等，出现时才在列表里生效；未识别的新段按原始 name 自动列入。新版本/第三方插件注册段不需要改本插件即可出现。
 - **悬停看正文**：普通段、两个人设槽位与「覆盖部署文本」行都带 `title`，内容是该段当前实际注入的文本（模板变量已按本次装配渲染）；关闭的段也会给出关闭前的文本，便于确认关掉的是什么。上下文行同样如此（空文本显示「当前未出现」）。
-- **附加规则**：行为契约 / 卡片回执 / 不可信下载 / 自定义文本 4 项，按当前档位的 `profile.baseline` 开关（子代理跟随所属根会话的档位），用「本插件附加 · 本档位」小标题与分割线分隔，固定排在列表最后（提示词 order 20000+，是所有宿主段之后）；三段固定文本在面板里悬停可见注入全文（保留换行）。
+- **附加规则**：行为契约 / 上下文与长任务 / 卡片回执 / 不可信下载 / 自定义文本 5 项，按当前档位的 `profile.baseline` 开关（子代理跟随所属根会话的档位），用「额外注入」小标题与分割线分隔，固定排在列表最后（提示词 order 20000+，是所有宿主段之后）；四段固定文本在面板里悬停可见注入全文（保留换行）。
 
 被关掉但当前装配里没有出现的已知段仍会列出来（否则条件段关掉后就找不到重新开启的入口），但 `meta` 会标成「已关闭 · 当前未出现」，tooltip 说明可能是条件未触发或提供它的插件/预设未装载。实现：在已有的 `system-prompt/assemble` 瀑布里按 `profile.sections` 过滤 `assembly.sections`（与过滤 contexts 同一处），同时按来源的生效状态裁掉配套段（`hiddenCompanionSection`：`tool:*` 看工具/组终态、复合段看成员；`mcp:<server>` / `mcp:<server>:tools` 看该 server 的终态）。`refreshContext` 不会重跑 sections，所以不需要像 contexts 那样注册影子段。**该瀑布按 agent scope 过滤派发，监听器必须带 `global: true`**（否则真机上收不到事件，单测直接调 listener 发现不了）。`sccFullSections` 是面板列目录用的私有旁路，返回未过滤的完整段名单，不影响请求路径；面板目录会再剔除 `tool:*` 与 `mcp:<server>`（它们不单独配置）。段顺序由宿主 `order` 固定，本面板只控制是否包含。
 
@@ -155,7 +155,7 @@ server = 关闭       → 关闭
 
 ## 附加规则（按档位）
 
-附加规则现在跟着档位走：每个档位持有自己的 `baseline`（三段固定提示词 + 一段自定义文本）。三段默认全开；自定义文本默认关闭且为空。在配置面板「本插件附加 · 本档位」里逐项调整，保存后对新会话生效；子代理跟随所属根会话的档位。
+附加规则现在跟着档位走：每个档位持有自己的 `baseline`（四段固定提示词 + 一段自定义文本）。四段默认关闭，自定义文本默认关闭且为空；想用哪一段就在面板里勾选。在配置面板「额外注入」里逐项调整，保存后对新会话生效；子代理跟随所属根会话的档位。
 
 旧状态里只有顶层 `baseline` 的，加载时复制到每个缺 `baseline` 的档位（只做结构迁移，不替换值）；顶层字段仅保留为「解析不到根档位」时的兜底。从旧 Host 快照升级时，面板同样用顶层 `baseline` 兜底（不是模板默认值），避免把已关闭的开关误显示成开启。
 
@@ -166,9 +166,9 @@ server = 关闭       → 关闭
 | 不可信下载 | 隔离空目录、以参数传路径、`python -I`（< 3.11 再补 `-P` 或换安全 cwd） | 当前档位的 system 段，order 20020 |
 | 自定义文本 | 自由输入（支持多行，≤20000 字符）；勾选才注入，未勾选也可先编辑，留空不发送 | 当前档位的 system 段，order 20030 |
 
-- 前三段在面板里悬停任意一行，可看到原样注入 system 的完整文本（tooltip 保留换行）；自定义文本行悬停显示当前输入的内容。
-- 三段固定文本合计 573 字符（契约段单独 253 字符），内容固定、不随会话变化。面板显示的是**估算 token**（`src/tokens.ts` 按 CJK 与拉丁分档折算），不要拿单一「4 字符/token」或某个 token/字符系数去反推中文正文；要精确 token 只能看模型侧的实际用量。
-- 四项按 agent 作用域注册，同名段遮住全局兜底；order 取 20000+，排在所有宿主段（最大 10200）之后，成为 system 消息的收尾。没有 complete 整段独占模式，也没有「极简提示词也保留附加规则」开关（随 complete 移除）。
+- 前四段在面板里悬停任意一行，可看到原样注入 system 的完整文本（tooltip 保留换行）；自定义文本行悬停显示当前输入的内容。
+- 四段固定文本都是静态内容、不随会话变化（文本快照是 `src/baseline.ts` 的 `BASELINE_TEXT`）。面板显示的是**估算 token**（`src/tokens.ts` 按 CJK 与拉丁分档折算），不要拿单一「4 字符/token」或某个 token/字符系数去反推中文正文；要精确 token 只能看模型侧的实际用量。
+- 五段按 agent 作用域注册，同名段遮住全局兜底；order 取 20000+，排在所有宿主段（最大 10200）之后，成为 system 消息的收尾。没有 complete 整段独占模式，也没有「极简提示词也保留附加规则」开关（随 complete 移除）。
 - 根会话用自己的档位；子代理沿 `header.parentSession` 找所属根会话的档位。工具/上下文仍只作用于根会话，但附加规则不是「全局对所有 agent」——只有解析不到根档位时才用顶层 `baseline` 兜底。
 - **环境事实不再属于附加规则**：它是 `contexts` 里的 `session-context-config:environment`，在「运行时上下文快照」卡里按档位开关；每会话探测一次并固定，`git status` 单次调用、600ms 上限、同目录 60s 缓存，缺失/超时降级为 `unknown`，不抛出、不阻塞会话。
 
@@ -287,7 +287,7 @@ channels: { workspaceInstructions: 'off', timeContext: 'off' }  // 只记录 off
   "lastUsedByWorkspace": { "<规范化工作区路径>": "lean" },
   "profiles": [{ "id": "lean", "baseline": { "contract": true, "..." : "..." }, "...": "..." }],
   "sessions": { "<sessionId>": "lean" },
-  "baseline": { "contract": true, "cardReceipt": true, "untrustedFiles": true, "custom": false, "customText": "" }
+  "baseline": { "contract": true, "contextBudget": true, "cardReceipt": true, "untrustedFiles": true, "custom": false, "customText": "" }
 }
 ```
 

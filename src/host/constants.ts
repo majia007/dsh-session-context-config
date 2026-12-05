@@ -219,14 +219,14 @@ export const MINIMAL_PROMPT =
 /** 旧档位 runtimeContext:false 的迁移目标:所有可选上下文一次性关掉。 */
 const OFF_OPTIONAL_CONTEXTS = Object.fromEntries(OPTIONAL_CONTEXT_NAMES.map((name) => [name, false])) as Record<string, boolean>
 
-/** 新档位的默认附加规则:三段固定提示词开,自定义文本关。 */
+/**
+ * 全部档位的默认附加规则:关闭,自定义文本为空。
+ *
+ * 附加规则是收尾提示,属于用户偏好而不是档位语义:内置模板不替用户开,
+ * 想用的档位由用户自己在面板里勾选(保存后落在该档位的 state 里)。
+ */
 function defaultBaseline(): BaselineFlags {
   return { ...BASELINE_DEFAULTS, customText: '' }
-}
-
-/** Chat / PI 这类纯净档位的附加规则:全部关闭。 */
-function offBaseline(): BaselineFlags {
-  return { contract: false, cardReceipt: false, untrustedFiles: false, custom: false, customText: '' }
 }
 
 /**
@@ -361,7 +361,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
       'ui:deliverable-file-references': false,
       'mcp-resource-servers': false,
     },
-    baseline: offBaseline(),
+    baseline: defaultBaseline(),
     groups: {
       files: OFF,
       search: OFF,
@@ -404,7 +404,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
       'app:web-surface': false,
       'ui:deliverable-file-references': false,
     },
-    baseline: offBaseline(),
+    baseline: defaultBaseline(),
     // Pi 启动就把技能 name/description 注入 system prompt,skill-catalog 通道不关。
     channels: {},
     // 技能正文只按需加载一次:同一个 /技能名 手势再注入整份正文,与精简目标相反。
