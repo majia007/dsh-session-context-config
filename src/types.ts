@@ -103,7 +103,7 @@ export interface HostContext {
   }
   systemPrompt: {
     section(section: Record<string, unknown>): () => void
-    assemble(input: { agent: unknown; scope: unknown; sccFullSections?: boolean }): Promise<{
+    assemble(input: { agent?: unknown; scope?: unknown; sccFullSections?: boolean }): Promise<{
       tools?: unknown[]
       sections?: unknown[]
       contexts?: unknown[]

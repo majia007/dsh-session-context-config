@@ -118,7 +118,7 @@ server = 关闭       → 关闭
 - **悬停看正文**：普通段、两个人设槽位与「覆盖部署文本」行都带 `title`，内容是该段当前实际注入的文本（模板变量已按本次装配渲染）；关闭的段也会给出关闭前的文本，便于确认关掉的是什么。上下文行同样如此（空文本显示「当前未出现」）。
 - **附加规则**：行为契约 / 上下文与长任务 / 卡片回执 / 不可信下载 / 自定义文本 5 项，按当前档位的 `profile.baseline` 开关（子代理跟随所属根会话的档位），用「额外注入」小标题与分割线分隔，固定排在列表最后（提示词 order 20000+，是所有宿主段之后）；四段固定文本在面板里悬停可见注入全文（保留换行）。
 
-被关掉但当前装配里没有出现的已知段仍会列出来（否则条件段关掉后就找不到重新开启的入口），但 `meta` 会标成「已关闭 · 当前未出现」，tooltip 说明可能是条件未触发或提供它的插件/预设未装载。实现：在已有的 `system-prompt/assemble` 瀑布里按 `profile.sections` 过滤 `assembly.sections`（与过滤 contexts 同一处），同时按来源的生效状态裁掉配套段（`hiddenCompanionSection`：`tool:*` 看工具/组终态、复合段看成员；`mcp:<server>` / `mcp:<server>:tools` 看该 server 的终态）。`refreshContext` 不会重跑 sections，所以不需要像 contexts 那样注册影子段。**该瀑布按 agent scope 过滤派发，监听器必须带 `global: true`**（否则真机上收不到事件，单测直接调 listener 发现不了）。`sccFullSections` 是面板列目录用的私有旁路，返回未过滤的完整段名单，不影响请求路径；面板目录会再剔除 `tool:*` 与 `mcp:<server>`（它们不单独配置）。段顺序由宿主 `order` 固定，本面板只控制是否包含。
+被关掉但当前装配里没有出现的已知段仍会列出来（否则条件段关掉后就找不到重新开启的入口），但 `meta` 会标成「当前未出现」，tooltip 说明可能是条件未触发或提供它的插件/预设未装载。**关闭不等于失去体量信息**：只要目录里还能拿到正文（另一个档位开着它），`meta` 照常写估算 token，关闭状态由复选框表达；只有完全拿不到正文时才写「当前未出现」。实现：在已有的 `system-prompt/assemble` 瀑布里按 `profile.sections` 过滤 `assembly.sections`（与过滤 contexts 同一处），同时按来源的生效状态裁掉配套段（`hiddenCompanionSection`：`tool:*` 看工具/组终态、复合段看成员；`mcp:<server>` / `mcp:<server>:tools` 看该 server 的终态）。`refreshContext` 不会重跑 sections，所以不需要像 contexts 那样注册影子段。**该瀑布按 agent scope 过滤派发，监听器必须带 `global: true`**（否则真机上收不到事件，单测直接调 listener 发现不了）。`sccFullSections` 是面板列目录用的私有旁路，返回未过滤的完整段名单，不影响请求路径；面板目录会再剔除 `tool:*` 与 `mcp:<server>`（它们不单独配置）。段顺序由宿主 `order` 固定，本面板只控制是否包含。
 
 ## 注入内容的自动发现
 

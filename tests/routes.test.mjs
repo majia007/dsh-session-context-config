@@ -43,6 +43,26 @@ function harness() {
     systemPrompt: {
       assemble: async (input) => {
         assert.equal(input.sccFullSections, true, '面板目录必须走 sccFullSections 旁路')
+        const contexts = [
+          { name: 'subagent:identity', text: 'You are the root agent.' },
+          { name: 'tool:subagent:depth', text: '' },
+          { name: 'third-party:context', text: '第三方上下文正文' },
+        ]
+        // 不传 scope = 全开基线:被档位关掉的段只在基线里有原文(真实宿主里空影子把
+        // 实际装配的这一段遮成了空串)。identity 的基线文本故意不同,用来证明实际优先。
+        if (input.scope === undefined) {
+          return {
+            sections: [
+              { name: 'harness:identity', text: 'identity-baseline' },
+              { name: 'deployment:persona-prefix', text: 'Model {{model}}.' },
+              { name: 'tool:pwsh', text: 'pwsh guidance' },
+              { name: 'third-party:probe', text: '第三方段正文' },
+              { name: 'closed:section', text: '关闭段原文' },
+            ],
+            contexts,
+            variables: { model: 'deepseek-v4' },
+          }
+        }
         return {
           sections: [
             { name: 'harness:identity', text: 'identity' },
@@ -51,11 +71,7 @@ function harness() {
             { name: 'third-party:probe', text: '第三方段正文' },
             { name: 'empty:section', text: '' },
           ],
-          contexts: [
-            { name: 'subagent:identity', text: 'You are the root agent.' },
-            { name: 'tool:subagent:depth', text: '' },
-            { name: 'third-party:context', text: '第三方上下文正文' },
-          ],
+          contexts,
           variables: { model: 'deepseek-v4' },
         }
       },
@@ -137,8 +153,20 @@ test('snapshot:段目录渲染模板、过滤空段与工具引导段', async ()
     ['harness:identity', 'identity'],
     ['deployment:persona-prefix', 'Model deepseek-v4.'],
     ['third-party:probe', '第三方段正文'],
+    ['closed:section', '关闭段原文'],
   ])
   assert.deepEqual(diagnostics, [])
+})
+
+test('snapshot:全开基线补回被关闭段的原文(关闭项也能报体量)', async () => {
+  const { routes } = harness()
+  const snapshot = await routes.snapshot()
+  const closed = snapshot.sections.find((entry) => entry.name === 'closed:section')
+  // 实际装配里没有这一段(被关掉),体量仍要能算 —— 这是面板给关闭项报 token 的依据。
+  assert.equal(closed?.chars, '关闭段原文'.length)
+  assert.equal(closed?.text, '关闭段原文')
+  // 两边都有的段取实际装配的正文(才是当前注入的内容),不吃基线的旧文本。
+  assert.equal(snapshot.sections.find((entry) => entry.name === 'harness:identity')?.text, 'identity')
 })
 
 test('snapshot:上下文目录保留空文本(供面板显示当前未出现)', async () => {

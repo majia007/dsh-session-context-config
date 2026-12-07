@@ -189,9 +189,61 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
    * 为什么要遍历所有根会话:不同 agent preset 组合出不同的插件集合,单个会话只能
    * 看见自己那份;同一段在某个档位被影子遮成空串时,另一个档位可能仍有正文。
    */
+  /**
+   * 全开基线:不传 scope 的装配只合并全局层——agent 作用域的空影子与覆盖不参与,
+   * 被档位关掉的段仍返回原文,面板才能给关闭项报体量。与具体会话无关,整份目录
+   * 只跑一次;拿不到(装配出错)就当没有基线,面板退回「当前未出现」。
+   *
+   * 局限:只含全局注册的段与 global 监听器的加工结果,agent 作用域注册的段
+   * (人设覆盖、附加规则、preset 插件自己的段)拿不到——人设与附加规则的体量由
+   * 客户端按草稿/常量估算,不依赖这里。
+   */
+  async function promptBaseline(): Promise<{ sections: Map<string, PromptEntryView>; contexts: Map<string, PromptEntryView> }> {
+    const sections = new Map<string, PromptEntryView>()
+    const contexts = new Map<string, PromptEntryView>()
+    try {
+      const assembly = await ctx.systemPrompt.assemble({ sccFullSections: true }) as {
+        sections?: unknown[]
+        contexts?: unknown[]
+        variables?: Record<string, string | undefined>
+      }
+      const variables = assembly.variables ?? {}
+      const collect = (target: Map<string, PromptEntryView>, entries: unknown[] | undefined): void => {
+        for (const entry of entries ?? []) {
+          const record = entry as { name?: unknown; text?: unknown; interpolate?: unknown }
+          const name = String(record.name ?? '')
+          if (!name) continue
+          const text = renderText(record, variables)
+          target.set(name, { name, chars: text.length, text })
+        }
+      }
+      collect(sections, assembly.sections)
+      collect(contexts, assembly.contexts)
+    } catch (error) {
+      note('prompt catalog:baseline', error)
+    }
+    return { sections, contexts }
+  }
+
+  /**
+   * 合成实际装配与全开基线:顺序取基线(它就是完整装配顺序),实际装配的非空正文
+   * 优先——那才是当前注入的内容;实际为空时不挤掉基线的原文,否则关闭项又没数了。
+   */
+  function withBaseline(
+    baseline: Map<string, PromptEntryView>,
+    observed: Map<string, PromptEntryView>,
+  ): Map<string, PromptEntryView> {
+    const merged = new Map(baseline)
+    for (const [name, view] of observed) {
+      if (view.chars > 0 || !merged.has(name)) merged.set(name, view)
+    }
+    return merged
+  }
+
   async function promptCatalog(): Promise<PromptCatalog> {
     const roots = ctx.agents.list().filter((candidate) => kit.isRootAgent(candidate))
     if (roots.length === 0) return { sections: [], contexts: [], channelsByProfile: {}, observedChannelsByProfile: {} }
+    const baseline = await promptBaseline()
     // 目录只需要「每种 preset 一份」:同一 preset 的插件集合相同,多开会话只是重复装配。
     // 选限制最少的那个会话,尽量让被别的档位影子成空串的段/上下文拿到真实正文。
     // 上限 8 份,避免用户开着几十个会话时每次打开面板都跑几十次装配。
@@ -236,10 +288,11 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
     }
     // 段过滤空文本(没内容就没有行);tool:* 与 mcp:<server> 不列:它们强绑定工具 /
     // MCP server 状态,由 Host 自动跟随,面板不提供单独开关。上下文保留空文本:
-    // 被关掉的影子与条件上下文仍要占据行位,客户端据 chars/开关显示「已关闭 / 当前未出现」。
-    const sectionRows = [...sections.values()]
+    // 被关掉的影子与条件上下文仍要占据行位;客户端据 chars 显示体量与「当前未出现」,
+    // 关闭与否由开关表达(关闭项只要有正文也照常报体量,基线见上面 promptBaseline)。
+    const sectionRows = [...withBaseline(baseline.sections, sections).values()]
       .filter((entry) => entry.chars > 0 && !entry.name.startsWith('tool:') && !entry.name.startsWith('mcp:'))
-    const contextRows = [...contexts.values()]
+    const contextRows = [...withBaseline(baseline.contexts, contexts).values()]
     // 消息按档位分组:每个档位只看使用它的会话。段的并集仍跨 preset(两者目的不同)。
     const groups = new Map<string, AgentLike[]>()
     for (const agent of roots) {

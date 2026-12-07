@@ -120,25 +120,24 @@ function baselineRows(profile: Profile, patchBaseline: (key: string, value: bool
   const baseline = profile.baseline ?? DEFAULT_BASELINE
   const customOn = baseline.custom === true
   const customText = baseline.customText ?? ''
-  const customMeta = !customOn
-    ? '未勾选 · 可先编辑'
-    : customText.trim() ? `注入 · 约 ${formatTokens(estimateTokens(customText))} token` : '已勾选 · 空文本不发送'
+  // 体量一律按估算 token 写(与段行同一口径);自定义文本为空时没有可估的正文。
+  const customMeta = customText.trim() ? `约 ${formatTokens(estimateTokens(customText))} token` : '空文本不发送'
   return [
     ...rows.map((row) => h(SegmentRow, {
       key: row.key,
       checked: baseline[row.key] !== false,
       onChange: (checked) => patchBaseline(row.key, checked),
-      // tooltip 是原样注入 system 的全文;文本里的 \n 在悬停提示里显示为换行。
       tooltip: row.text,
-      title: h('span', { className: styles.segmentLabel }, row.label, h(Tags, { names: [row.name], tags: ['本档位'] })),
+      title: h('span', { className: styles.segmentLabel }, row.label, h(Tags, { names: [row.name] })),
       desc: row.desc,
+      meta: `约 ${formatTokens(estimateTokens(row.text))} token`,
     })),
     h(SegmentRow, {
       key: 'custom',
       checked: customOn,
       onChange: (checked) => patchBaseline('custom', checked),
       tooltip: customText.trim() ? customText : undefined,
-      title: h('span', { className: styles.segmentLabel }, '自定义文本', h(Tags, { names: ['session-context-config:custom-text'], tags: ['本档位'] })),
+      title: h('span', { className: styles.segmentLabel }, '自定义文本', h(Tags, { names: ['session-context-config:custom-text'] })),
       desc: '自由输入的提示词；勾选后对当前档位生效，留空不发送。',
       meta: customMeta,
     }),
@@ -217,11 +216,11 @@ function PersonaBlock({ option, profile, patch, tokens, current }: {
   const key = option.persona!
   const config = profile.prompt[key]
   const on = config.enabled !== false
-  const meta = !on
-    ? '已关闭'
-    : config.override
-      ? config.text.length > 0 ? `覆盖 · 约 ${formatTokens(estimateTokens(config.text))} token` : '覆盖为空 · 不发送'
-      : tokens !== undefined && tokens > 0 ? `沿用部署 · 约 ${formatTokens(tokens)} token` : '沿用部署'
+  // 关闭状态由复选框表达,体量照常显示;关闭后装配正文为空(拿不到就一直为空),
+  // 只有覆盖文本能算,此时退回「沿用部署」不带数字。
+  const meta = config.override
+    ? config.text.length > 0 ? `覆盖 · 约 ${formatTokens(estimateTokens(config.text))} token` : '覆盖为空 · 不发送'
+    : tokens !== undefined && tokens > 0 ? `沿用部署 · 约 ${formatTokens(tokens)} token` : '沿用部署'
   const effective = !on
     ? '该槽位已关闭，不发送。'
     : config.override
@@ -304,7 +303,6 @@ export function SystemMessageCard({ profile, patch, patchBaseline, sections }: {
     // 关掉的段不一定还在当前装配里(条件未触发、提供它的插件/预设没装载)。这时
     // 仍列出来是为了让用户能重新开启,但必须标清「当前未出现」,否则会被误读成
     // 「这个档位比别的档位多了一个配置」。
-    const present = count !== undefined
     return h(SegmentRow, {
       key: option.name,
       checked: on,
@@ -315,9 +313,9 @@ export function SystemMessageCard({ profile, patch, patchBaseline, sections }: {
       }),
       title: h('span', { className: styles.segmentLabel }, option.label, h(Tags, { names: [option.name] })),
       desc: option.desc,
-      meta: on
-        ? count === undefined || count === 0 ? '当前未出现' : `约 ${formatTokens(tokensOf(text, count))} token`
-        : present ? '已关闭' : '已关闭 · 当前未出现',
+      // 关掉的段也可能仍在目录里(另一个档位开着它);有正文就照常报体量,
+      // 完全拿不到正文时才写「当前未出现」——关闭本身由复选框表达。
+      meta: count === undefined || count === 0 ? '当前未出现' : `约 ${formatTokens(tokensOf(text, count))} token`,
       // 原样注入的段正文(变量已按当前装配渲染);关闭时也给出正文,便于确认关掉的是什么。
       tooltip: on
         ? text && text.length > 0 ? text : '当前未出现（条件段或空文本）。'
@@ -405,7 +403,7 @@ export function SnapshotCard({ profile, patch, contexts }: {
         }),
         title: h('span', { className: styles.segmentLabel }, option.label, h(Tags, { names: option.contexts })),
         desc: option.desc,
-        meta: !on ? '已关闭' : tokens > 0 ? `约 ${formatTokens(tokens)} token` : '当前未出现',
+        meta: tokens > 0 ? `约 ${formatTokens(tokens)} token` : '当前未出现',
         tooltip: !on
           ? '该上下文已关闭，不注入。'
           : text.length > 0 ? text : '当前未出现（条件上下文或空文本）。',
