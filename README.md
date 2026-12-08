@@ -29,7 +29,7 @@ dsh plugin --profile <profile> add @jia-tools/dsh-session-context-config
   },
   contexts: { 'harness:source': false },                    // 运行时上下文逐项开关：只记关掉的项
   sections: { 'harness:source': false },                    // system 段逐项开关：只记关掉的项
-  baseline: { contract: true, contextBudget: true, cardReceipt: true, untrustedFiles: true, custom: false, customText: '' }, // 本档位的附加规则
+  baseline: { contract: true, requestDiscipline: true, toolOutputDiscipline: true, contextBudget: true, cardReceipt: true, untrustedFiles: true, custom: false, customText: '' }, // 本档位的附加规则（六段固定提示词 + 自定义文本）
   channels: { timeContext: 'off' },                         // 可选：请求层拦截注入通道
   injectDuplicateSkills: true,                              // 可选：注入重复触发的 skill；false = 同一份正文不再重复注入
   injectedFirst: false,                                     // 可选：注入消息排到用户消息之前（默认保持宿主顺序）
@@ -96,7 +96,7 @@ server = 关闭       → 关闭
 | Pi | 参考 Pi 设计理念的精简档位：`read` / `write` / `edit` / `pwsh` / `read_image` / `skill` 强制开启（技能目录随会话注入、正文按需加载），其余 12 个组关闭，只有 MCP 组（含三个共享资源工具）保持延迟、经 `tool_search` 按需加载 | 前置人设使用 Pi 风格提示词（首行声明由哪个模型驱动、运行在 DeepSeek Harness），后缘人设关闭；关闭 DSH 身份、源码、Web、文件引用段；保留 MCP 资源段 |
 
 - **完整 / 精简** 沿用部署人设；**极简** 使用 `MINIMAL_PROMPT`；**Chat** 两个槽位都关闭；**Pi** 前置用 Pi 风格提示词（首行声明 `powered by the {{model}} model` 与运行在 DeepSeek Harness），后缘关闭。
-- **baseline**：所有内置预设默认全关（四段固定提示词与自定义文本都不注入）。附加规则是用户偏好而非档位语义，用哪个档位就自己在面板里勾；这是模板值，已安装档位以状态文件里的 `baseline` 为准。
+- **baseline**：所有内置预设默认全关（六段固定提示词与自定义文本都不注入）。附加规则是用户偏好而非档位语义，用哪个档位就自己在面板里勾；这是模板值，已安装档位以状态文件里的 `baseline` 为准。
 - **Chat** 是「只聊天」模板：所有工具与运行时上下文关闭，适合纯对话。
 - **Pi** 档位参考 Pi 的设计理念做精简运行时，不逐项复刻：直接可见的工具只有 `read/write/edit/pwsh/read_image/skill`（用工具级「开启」压过组的「关闭」），其余 12 个组**全部关闭**——不进 tools 数组、不占位、`tool_search` 也加载不到。唯一的延迟组是 MCP：对应 Pi 内置 MCP 的 deferred 暴露，工具默认不声明、需要时经 `tool_search` 取完整定义，`tool_search` 因此照常自动注入；MCP 组同时收三个共享资源工具（`list_mcp_resources` / `list_mcp_resource_templates` / `read_mcp_resource`），随组延迟——宿主 `mcp-resource-servers` 段会点名这三个工具，关掉它们就成了「提示词要求调用不存在的工具」。技能走「目录注入 + 正文按需加载」（`skill-catalog` 目录消息 + `skill` 工具；DSH 的技能目录不带路径，正文经 `skill` 工具加载），且同一份正文不重复注入（`injectDuplicateSkills: false`）。提示词只保留身份行与行为规则、不列工具清单——工具说明由 tools 数组与 `tool:*` 引导段自动注入，首行声明由当前模型驱动、运行在 DeepSeek Harness（`{{model}}` 由人设占位符按当前模型展开）；Pi `read` 的图片能力在 DSH 拆成独立的 `read_image`。保留的工具仍有 `tool:*` 引导段（强绑定工具状态，不能按档位单独关），沙箱/审批照常生效。
 - **新建档位**：直接点按钮使用「全启用」模板（所有组/工具/上下文/段默认注入）；悬停按钮出现下拉，列出当前插件版本的 5 个内置预设，选中后复制成 `custom-*` 新档位。两种方式都只改面板草稿，保存前不写状态文件，也不会切换当前会话的档位。
@@ -105,7 +105,7 @@ server = 关闭       → 关闭
 
 ## system 段开关（sections）
 
-配置页按**最终请求里的消息**分卡：`DSH 默认行为`、`系统提示词`、`运行时上下文快照`、`工作区指令`、`时间采样`、`其他注入消息（自动发现）`（角色由卡片右上角的 `role: developer` / `role: user` 标签表达）。`DSH 默认行为` 卡用轨道开关（`role="switch"`）承载改写宿主行为的开关，语义是「开启 = 本插件介入、关闭 = 宿主原样」；其余各卡里可单独配置的项保留「checkbox + 内容说明」的统一格式，自动发现的每个 kind 也可按行关闭。
+配置页按**最终请求里的消息**分卡：`DSH 默认行为`、`系统提示词`、`运行时上下文快照`、`工作区指令`、`时间采样`、`其他注入消息（自动发现）`（后五张是消息卡，角色由卡片右上角的 `role: developer` / `role: user` 标签表达；`DSH 默认行为` 卡不是消息，不带徽标，但用同一套卡片头与正文分区）。`DSH 默认行为` 卡用轨道开关（`role="switch"`）承载改写宿主行为的开关，语义是「开启 = 本插件介入、关闭 = 宿主原样」；其余各卡里可单独配置的项保留「checkbox + 内容说明」的统一格式，自动发现的每个 kind 也可按行关闭。
 
 页面里的体量一律按 **token 估算**写（`约 267 token`）：段、上下文、人设沿用文本、附加规则、注入消息与工具定义都走同一个估算器（`src/tokens.ts`，汉字/全角约 1.5 字一个 token、拉丁与代码约 3.6 字符一个 token）。它是给人比较体量的量级估算、不是计费值，面板不再显示字符数，也不用 `≈` 标数字。
 
@@ -117,7 +117,7 @@ server = 关闭       → 关闭
 - **MCP 服务器指令段（`mcp:<server>` / `mcp:<server>:tools`）不在这里配置**：它们跟随下面「工具目录」里 MCP 组与对应 server 的状态——server 隐藏（或 MCP 组关闭）时 Host 自动从装配里移除，server 恢复（开启/延迟）时自动回来。延迟只改工具的加载方式，服务器指令是使用说明，照常注入（与 `tool:*` 的延迟处理一致）。面板不列这些行。
 - **条件段**：MCP 资源服务器、PTC 模式（`tools:ptc-only` / `tools:sdk`）、计划模式（`plan:policy`）、团队协作（`team:policy`）、浏览器 / Computer Use 等，出现时才在列表里生效；未识别的新段按原始 name 自动列入。新版本/第三方插件注册段不需要改本插件即可出现。
 - **悬停看正文**：普通段、两个人设槽位与「覆盖部署文本」行都带 `title`，内容是该段当前实际注入的文本（模板变量已按本次装配渲染）；关闭的段也会给出关闭前的文本，便于确认关掉的是什么。上下文行同样如此（空文本显示「当前未出现」）。
-- **附加规则**：行为契约 / 上下文与长任务 / 卡片回执 / 不可信下载 / 自定义文本 5 项，按当前档位的 `profile.baseline` 开关（子代理跟随所属根会话的档位），用「额外注入」小标题与分割线分隔，固定排在列表最后（提示词 order 20000+，是所有宿主段之后）；四段固定文本在面板里悬停可见注入全文（保留换行）。
+- **附加规则**：工作契约 / 请求纪律 / 工具与输出纪律 / 上下文与长任务 / 卡片回执 / 不可信下载 / 自定义文本 7 项，按当前档位的 `profile.baseline` 开关（子代理跟随所属根会话的档位），用「额外注入」小标题与分割线分隔，固定排在列表最后（提示词 order 20000+，是所有宿主段之后）；六段固定文本在面板里悬停可见注入全文（保留换行），行标题与正文 H2 同源。
 
 被关掉但当前装配里没有出现的已知段仍会列出来（否则条件段关掉后就找不到重新开启的入口），但 `meta` 会标成「当前未出现」，tooltip 说明可能是条件未触发或提供它的插件/预设未装载。**关闭不等于失去体量信息**：只要目录里还能拿到正文（另一个档位开着它），`meta` 照常写估算 token，关闭状态由复选框表达；只有完全拿不到正文时才写「当前未出现」。实现：在已有的 `system-prompt/assemble` 瀑布里按 `profile.sections` 过滤 `assembly.sections`（与过滤 contexts 同一处），同时按来源的生效状态裁掉配套段（`hiddenCompanionSection`：`tool:*` 看工具/组终态、复合段看成员；`mcp:<server>` / `mcp:<server>:tools` 看该 server 的终态）。`refreshContext` 不会重跑 sections，所以不需要像 contexts 那样注册影子段。**该瀑布按 agent scope 过滤派发，监听器必须带 `global: true`**（否则真机上收不到事件，单测直接调 listener 发现不了）。`sccFullSections` 是面板列目录用的私有旁路，返回未过滤的完整段名单，不影响请求路径；面板目录会再剔除 `tool:*` 与 `mcp:<server>`（它们不单独配置）。段顺序由宿主 `order` 固定，本面板只控制是否包含。
 
@@ -156,20 +156,23 @@ server = 关闭       → 关闭
 
 ## 附加规则（按档位）
 
-附加规则现在跟着档位走：每个档位持有自己的 `baseline`（四段固定提示词 + 一段自定义文本）。四段默认关闭，自定义文本默认关闭且为空；想用哪一段就在面板里勾选。在配置面板「额外注入」里逐项调整，保存后对新会话生效；子代理跟随所属根会话的档位。
+附加规则现在跟着档位走：每个档位持有自己的 `baseline`（六段固定提示词 + 一段自定义文本）。六段默认关闭，自定义文本默认关闭且为空；想用哪一段就在面板里勾选。在配置面板「额外注入」里逐项调整，保存后对新会话生效；子代理跟随所属根会话的档位。**每段的面板标题就是注入正文的 H2**：标题、说明、正文行、段名都定义在 `src/baseline.ts` 的 `BASELINE_SECTIONS` 表里，新增一段只加一条注册项，面板与正文不会再各写一份。
 
 旧状态里只有顶层 `baseline` 的，加载时复制到每个缺 `baseline` 的档位（只做结构迁移，不替换值）；顶层字段仅保留为「解析不到根档位」时的兜底。从旧 Host 快照升级时，面板同样用顶层 `baseline` 兜底（不是模板默认值），避免把已关闭的开关误显示成开启。
 
 | 开关 | 内容 | 落点 |
 |---|---|---|
-| 行为契约 | 不可逆动作先确认、如实汇报、信息足够就行动、跟随周边风格、不回读刚改的文件、声明 `<system-reminder>` 来源 | 当前档位的 system 段，order 20000 |
-| 卡片回执 | UI 已渲染卡片时只回一句、不复述字段；失败仍给错误细节 | 当前档位的 system 段，order 20010 |
-| 不可信下载 | 隔离空目录、以参数传路径、`python -I`（< 3.11 再补 `-P` 或换安全 cwd） | 当前档位的 system 段，order 20020 |
-| 自定义文本 | 自由输入（支持多行，≤20000 字符）；勾选才注入，未勾选也可先编辑，留空不发送 | 当前档位的 system 段，order 20030 |
+| 工作契约 | 不可逆动作先确认、如实汇报、信息足够就行动、跟随周边风格、不回读刚改的文件、声明 `<system-reminder>` 来源 | 当前档位的 system 段，order 20000 |
+| 请求纪律 | 先定性（执行 / 修改 / 信息）、按类型动手、拿到即答、禁止拖延理由、两种例外、延伸后置；声明它是「信息足够就行动」在信息类任务上的分则 | 当前档位的 system 段，order 20010 |
+| 工具与输出纪律 | 工具批次、不重读、只凭实证下结论、汇报口径、默认中文 | 当前档位的 system 段，order 20020 |
+| 上下文与长任务 | 声明 DSH 会自动压缩较早历史；大任务用临时目录里的计划文件续接，不为省上下文缩工减项 | 当前档位的 system 段，order 20030 |
+| 卡片回执 | UI 已渲染卡片时只回一句、不复述字段；失败仍给错误细节 | 当前档位的 system 段，order 20040 |
+| 不可信下载 | 隔离空目录、以参数传路径、`python -I`（< 3.11 再补 `-P` 或换安全 cwd） | 当前档位的 system 段，order 20050 |
+| 自定义文本 | 自由输入（支持多行，≤20000 字符）；勾选才注入，未勾选也可先编辑，留空不发送 | 当前档位的 system 段，order 20060 |
 
-- 前四段在面板里悬停任意一行，可看到原样注入 system 的完整文本（tooltip 保留换行）；自定义文本行悬停显示当前输入的内容。
-- 四段固定文本都是静态内容、不随会话变化（文本快照是 `src/baseline.ts` 的 `BASELINE_TEXT`）。面板显示的是**估算 token**（`src/tokens.ts` 按 CJK 与拉丁分档折算），不要拿单一「4 字符/token」或某个 token/字符系数去反推中文正文；要精确 token 只能看模型侧的实际用量。
-- 五段按 agent 作用域注册，同名段遮住全局兜底；order 取 20000+，排在所有宿主段（最大 10200）之后，成为 system 消息的收尾。没有 complete 整段独占模式，也没有「极简提示词也保留附加规则」开关（随 complete 移除）。
+- 前六段在面板里悬停任意一行，可看到原样注入 system 的完整文本（tooltip 保留换行）；自定义文本行悬停显示当前输入的内容。
+- 六段固定文本都是静态内容、不随会话变化（文本快照是 `src/baseline.ts` 的 `BASELINE_TEXT`）。面板显示的是**估算 token**（`src/tokens.ts` 按 CJK 与拉丁分档折算），不要拿单一「4 字符/token」或某个 token/字符系数去反推中文正文；要精确 token 只能看模型侧的实际用量。
+- 七段按 agent 作用域注册，同名段遮住全局兜底；order 从 20000 起按 `BASELINE_SECTIONS` 的顺序每项 +10（自定义文本收尾），排在所有宿主段（最大 10200）之后，成为 system 消息的收尾。没有 complete 整段独占模式，也没有「极简提示词也保留附加规则」开关（随 complete 移除）。
 - 根会话用自己的档位；子代理沿 `header.parentSession` 找所属根会话的档位。工具/上下文仍只作用于根会话，但附加规则不是「全局对所有 agent」——只有解析不到根档位时才用顶层 `baseline` 兜底。
 - **环境事实不再属于附加规则**：它是 `contexts` 里的 `session-context-config:environment`，在「运行时上下文快照」卡里按档位开关；每会话探测一次并固定，`git status` 单次调用、600ms 上限、同目录 60s 缓存，缺失/超时降级为 `unknown`，不抛出、不阻塞会话。
 
@@ -300,7 +303,7 @@ channels: { workspaceInstructions: 'off', timeContext: 'off' }  // 只记录 off
   "lastUsedByWorkspace": { "<规范化工作区路径>": "lean" },
   "profiles": [{ "id": "lean", "baseline": { "contract": true, "..." : "..." }, "...": "..." }],
   "sessions": { "<sessionId>": "lean" },
-  "baseline": { "contract": true, "contextBudget": true, "cardReceipt": true, "untrustedFiles": true, "custom": false, "customText": "" }
+  "baseline": { "contract": true, "requestDiscipline": true, "toolOutputDiscipline": true, "contextBudget": true, "cardReceipt": true, "untrustedFiles": true, "custom": false, "customText": "" }
 }
 ```
 

@@ -1,6 +1,6 @@
-/** 配置卡片:按最终请求里的消息分卡;system 卡内每段单独开关。 */
+/** 配置页卡片:ConfigCard 统一卡头,按最终请求里的消息分卡;system 卡内每段单独开关。 */
 import { createElement as h, Fragment, useState, type ReactElement, type ReactNode } from 'react'
-import { BASELINE_SECTION_NAME, BASELINE_TEXT } from '../../baseline.ts'
+import { BASELINE_SECTIONS, BASELINE_SECTION_NAME, BASELINE_TEXT } from '../../baseline.ts'
 import { estimateTokens } from '../../tokens.ts'
 import { formatTokens, OFF } from '../state/resolve.ts'
 import type { AskToolStatus, ChannelPreview, ObservedChannel, Profile, PromptContextState, Snapshot } from '../contract/types.ts'
@@ -34,8 +34,14 @@ type SectionEntry = Snapshot['sections'][number]
 // 名字直接从段常量派生:新增一段漏加这里,它会在段列表里多出一行(与附加规则区重复)。
 const BASELINE_NAMES = new Set(Object.values(BASELINE_SECTION_NAME))
 
-function MessageCard({ role, title, note, children }: {
-  role: 'developer' | 'user'
+/**
+ * 配置页卡片（本目录公共组件）:卡头(标题 + 可选 role 徽标 + 说明) + 分割线 + 正文。
+ *
+ * 消息卡传 role(它是请求里的一条消息);「DSH 默认行为」这类配置卡省略 role,
+ * 但共用同一套卡头。新卡片复用它,不要自己拼 `card + cardTitle + hint`。
+ */
+export function ConfigCard({ role, title, note, children }: {
+  role?: 'developer' | 'user'
   title: string
   note: string
   children?: ReactNode
@@ -50,7 +56,10 @@ function MessageCard({ role, title, note, children }: {
         'div',
         { className: styles.msgTitleRow },
         h('h2', { className: styles.msgCardTitle }, title),
-        h('span', { className: `${styles.msgBadge} ${role === 'developer' ? styles.msgBadgeSystem : ''}` }, `role: ${role}`),
+        // 徽标只表达消息角色:不是消息的卡不传 role,标题行就只有标题。
+        role === undefined
+          ? null
+          : h('span', { className: `${styles.msgBadge} ${role === 'developer' ? styles.msgBadgeSystem : ''}` }, `role: ${role}`),
       ),
       h('p', { className: styles.msgNote }, note),
     ),
@@ -111,12 +120,14 @@ function SegmentRow({ checked, onChange, title, desc, meta, disabled, tooltip }:
 }
 
 function baselineRows(profile: Profile, patchBaseline: (key: string, value: boolean | string) => void): ReactElement[] {
-  const rows: Array<{ key: 'contract' | 'contextBudget' | 'cardReceipt' | 'untrustedFiles'; label: string; name: string; desc: string; text: string }> = [
-    { key: 'contract', label: '行为契约', name: 'session-context-config:contract', desc: '不可逆动作先确认、如实汇报、信息足够就行动、跟随周边风格等 6 条。', text: BASELINE_TEXT.contract },
-    { key: 'contextBudget', label: '上下文与长任务', name: 'session-context-config:context-budget', desc: '说明 DSH 会自动压缩上下文；大任务改用计划文件续接，不为省上下文而缩工减项。', text: BASELINE_TEXT.contextBudget },
-    { key: 'cardReceipt', label: '卡片回执', name: 'session-context-config:card-receipt', desc: 'UI 已渲染卡片时只回一句确认，不复述字段；失败仍给细节。', text: BASELINE_TEXT.cardReceipt },
-    { key: 'untrustedFiles', label: '不可信下载', name: 'session-context-config:untrusted-files', desc: '隔离目录、路径传参、python -I 三条读取规则。', text: BASELINE_TEXT.untrustedFiles },
-  ]
+  // 行标题、段名与说明都取自注册表:注入正文的 H2 由同一个 label 派生,两边不会再漂。
+  const rows = BASELINE_SECTIONS.map((section) => ({
+    key: section.key,
+    label: section.label,
+    name: section.name,
+    desc: section.desc,
+    text: BASELINE_TEXT[section.key],
+  }))
   const baseline = profile.baseline ?? DEFAULT_BASELINE
   const customOn = baseline.custom === true
   const customText = baseline.customText ?? ''
@@ -326,7 +337,7 @@ export function SystemMessageCard({ profile, patch, patchBaseline, sections }: {
   })
 
   return h(
-    MessageCard,
+    ConfigCard,
     {
       role: 'developer',
       title: '系统提示词',
@@ -378,7 +389,7 @@ export function SnapshotCard({ profile, patch, contexts }: {
   const entries = new Map((contexts ?? []).map((entry) => [entry.name, entry]))
   const rows = orderedContexts(contexts ?? [], profile)
   return h(
-    MessageCard,
+    ConfigCard,
     {
       role: 'user',
       title: '运行时上下文快照',
@@ -425,7 +436,7 @@ export function ChannelCard({ profile, patch, option, preview }: {
       ? `最近一次注入${preview.truncated ? '（正文已截断）' : ''}：\n\n${preview.text}`
       : '当前会话还没有注入过这条消息；正文由宿主按当前工作区/时间动态生成。'
   return h(
-    MessageCard,
+    ConfigCard,
     {
       role: 'user',
       title: option.title,
@@ -477,7 +488,7 @@ export function ObservedMessagesCard({ observed, liveCount, profile, patch }: {
   }
   const empty = rows.length === 0 && manualKinds.length === 0
   return h(
-    MessageCard,
+    ConfigCard,
     {
       role: 'user',
       title: '其他注入消息（自动发现）',
@@ -546,6 +557,9 @@ export function ObservedMessagesCard({ observed, liveCount, profile, patch }: {
  * 这里的开关语义统一为「开启 = 本插件介入,关闭 = 保持宿主原样」,与其它卡里
  * 「勾选 = 注入」的段/上下文开关相反,所以用 role=switch 的轨道开关区分,而不是
  * 复选行:一眼能看出这是行为改写,不是内容选择。
+ *
+ * 卡片本身走 ConfigCard 的卡头(不传 role):它不是请求里的消息,但和消息卡共用
+ * 同一套版式,不做成另一种长得不一样的卡。
  */
 function SwitchRow({ checked, onChange, title, desc, meta, tooltip }: {
   checked: boolean
@@ -603,10 +617,11 @@ export function DefaultBehaviorCard({ profile, patch, askUser }: { profile: Prof
       ? `${secondsValue} 秒后返回 pending`
       : '不会超时，断线可恢复'
   return h(
-    'section',
-    { className: styles.card },
-    h('h2', { className: styles.cardTitle }, 'DSH 默认行为'),
-    h('p', { className: styles.hint }, '这里的开关改写 DSH 默认的发送行为：开启 = 由本插件介入，关闭 = 保持宿主原样。只对当前档位的根会话生效，切换档位时重新计算。'),
+    ConfigCard,
+    {
+      title: 'DSH 默认行为',
+      note: '这里的开关改写 DSH 默认的发送行为：开启 = 由本插件介入，关闭 = 保持宿主原样。只对当前档位的根会话生效，切换档位时重新计算。',
+    },
     h(SwitchRow, {
       checked: injectedFirst,
       onChange: (checked) => patch((target) => {

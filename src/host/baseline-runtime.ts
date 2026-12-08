@@ -8,12 +8,12 @@ import type { StateStore } from './state-store.ts'
  * 附加规则的 per-agent 注册面。
  *
  * 为什么不是全局段:baseline 现在按档位存(state.profiles[].baseline),而宿主
- * system-prompt 的 section 文本函数只拿 AssembleContext(没有 agent)。把四段注册
+ * system-prompt 的 section 文本函数只拿 AssembleContext(没有 agent)。把七段注册
  * 进 agent 作用域,用同名 scoped section 遮住全局兜底段,就能在每次装配时按该
  * agent 所属根会话的档位取值。子代理沿 header.parentSession 找根会话,跟随根档位。
  */
 export interface BaselineRuntime {
-  /** 注册/重注册某个 agent 的四段;重复调用会先撤旧注册。 */
+  /** 注册/重注册某个 agent 的七段;重复调用会先撤旧注册。 */
   apply(agent: AgentLike): void
   /** 只撤该 agent 的注册;同 sessionId 已被新 agent 接管时不动。 */
   release(agent: AgentLike): void

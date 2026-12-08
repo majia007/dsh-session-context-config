@@ -46,7 +46,7 @@ export interface ContextProfile {
   contexts: Record<string, boolean>
   /** 系统提示段名 -> false 表示不进入 system 消息;缺省(或 true)表示包含。 */
   sections: Record<string, boolean>
-  /** 本档位的附加规则(四段);子代理跟随所属根会话的档位。 */
+  /** 本档位的附加规则(六段);子代理跟随所属根会话的档位。 */
   baseline: BaselineFlags
   channels: Record<string, string>
   /** 是否注入用户 `/技能名` 手势触发的重复技能正文:默认 true(与宿主行为一致);false 时同一份正文已在可见历史里就不再追加。 */

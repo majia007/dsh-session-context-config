@@ -46,7 +46,7 @@ const snapshotWith = (overrides = {}) => ({
   profiles: [profile('full', '完整'), profile('lean', '精简')],
   lastUsedId: 'full',
   sessions: { s1: 'full' },
-  baseline: { contract: true, cardReceipt: true, untrustedFiles: true, custom: false, customText: '' },
+  baseline: { contract: true, requestDiscipline: true, toolOutputDiscipline: true, contextBudget: true, cardReceipt: true, untrustedFiles: true, custom: false, customText: '' },
   presets: [{ id: 'standard', name: '标准模式', tools: [] }],
   defaultPreset: 'standard',
   tools: [],
@@ -77,7 +77,7 @@ test('面板开着时外部快照更新:干净草稿跟随重建不误报,脏草
   const footer = () => host.querySelector('.cp-footNote')?.textContent ?? ''
   const saveButton = () => [...host.querySelectorAll('button')].find((button) => button.textContent === '保存')
   const contractRow = () => [...host.querySelectorAll('label.cp-segment')]
-    .find((row) => row.textContent?.includes('行为契约'))
+    .find((row) => row.textContent?.includes('工作契约'))
   const contractInput = () => contractRow()?.querySelector('input[type="checkbox"]')
 
   // 初始:干净,footer=已保存,保存按钮禁用。
@@ -92,7 +92,7 @@ test('面板开着时外部快照更新:干净草稿跟随重建不误报,脏草
   assert.equal(footer(), '已保存')
   assert.equal(saveButton()?.disabled, true)
 
-  // 用户改动:点掉「行为契约」→ 草稿变脏。
+  // 用户改动:点掉「工作契约」→ 草稿变脏。
   await click(contractRow()?.querySelector('.cp-segmentLabel'))
   assert.equal(contractInput()?.checked, false)
   assert.match(footer(), /未保存/)

@@ -84,7 +84,7 @@ const tools = [
   { name: 'read_mcp_resource', description: 'Read an MCP resource by URI from the named server.', group: 'mcp', server: null, chars: 70, tokens: 35 },
 ]
 const personaSlot = () => ({ enabled: true, override: false, text: '' })
-const baselineFlags = (on = true) => ({ contract: on, contextBudget: on, cardReceipt: on, untrustedFiles: on, custom: false, customText: '' })
+const baselineFlags = (on = true) => ({ contract: on, requestDiscipline: on, toolOutputDiscipline: on, contextBudget: on, cardReceipt: on, untrustedFiles: on, custom: false, customText: '' })
 const profile = (id, name, description, baseline = baselineFlags()) => ({
   // plan:policy 用来覆盖「已知、已关闭、但当前装配里没有出现」的段:它必须仍然
   // 可重新开启,但 meta 要明确写「当前未出现」（关闭状态由复选框表达）。
@@ -100,7 +100,7 @@ const snapshot = {
   defaults: [profile('pi', 'PI', '模拟 Pi', baselineFlags(false)), profile('chat', 'Chat', '仅聊天', baselineFlags(false))],
   lastUsedId: 'standard',
   sessions: { s1: 'standard' },
-  baseline: { contract: true, contextBudget: true, cardReceipt: true, untrustedFiles: true, custom: false, customText: '' },
+  baseline: { contract: true, requestDiscipline: true, toolOutputDiscipline: true, contextBudget: true, cardReceipt: true, untrustedFiles: true, custom: false, customText: '' },
   presets: [{ id: 'standard', name: '标准模式', tools }],
   defaultPreset: 'standard',
   tools,
@@ -389,6 +389,8 @@ const expectedOrder = [
   'app:web-surface',
   'deployment:persona-suffix',
   'session-context-config:contract',
+  'session-context-config:request-discipline',
+  'session-context-config:tool-output-discipline',
   'session-context-config:context-budget',
   'session-context-config:card-receipt',
   'session-context-config:untrusted-files',
@@ -401,14 +403,14 @@ const baselineHeading = [...systemCard.querySelectorAll('.cp-sectionTitle')].fin
 check('附加规则上方有「额外注入」小标题与说明', baselineHeading?.nextElementSibling?.textContent?.includes('不属于 DSH 自带') === true)
 check('每个段行都是 checkbox 前置 + 说明', segmentRows().every((row) => row.firstElementChild?.matches('input[type="checkbox"]') === true && row.querySelector('.cp-segmentDesc') !== null))
 
-const baselineLabels = ['行为契约', '上下文与长任务', '卡片回执', '不可信下载', '自定义文本']
+const baselineLabels = ['工作契约', '请求纪律', '工具与输出纪律', '上下文与长任务', '卡片回执', '不可信下载', '自定义文本']
 const baselineRows = () => baselineLabels.map(rowByText)
-const fixedBaselineRows = () => baselineLabels.slice(0, 4).map(rowByText)
-check('附加规则前四段各是一行且默认全开', fixedBaselineRows().every((row) => row?.querySelector('input[type="checkbox"]')?.checked === true))
+const fixedBaselineRows = () => baselineLabels.slice(0, 6).map(rowByText)
+check('附加规则前六段各是一行且默认全开', fixedBaselineRows().every((row) => row?.querySelector('input[type="checkbox"]')?.checked === true))
 check('附加规则去掉「本档位」标签', baselineRows().every((row) => row?.textContent?.includes('本档位') === false))
 check('附加规则行显示估算 token', fixedBaselineRows().every((row) => /^约 .+ token$/.test(row?.querySelector('.cp-segmentMeta')?.textContent ?? '')))
 check('自定义文本没有正文时写「空文本不发送」', baselineRows().at(-1)?.querySelector('.cp-segmentMeta')?.textContent === '空文本不发送')
-check('附加规则排在所有段之后', segmentRows().slice(-5).every((row, index) => row.querySelector('.cp-segmentLabel')?.textContent?.includes(baselineLabels[index]) === true))
+check('附加规则排在所有段之后', segmentRows().slice(-7).every((row, index) => row.querySelector('.cp-segmentLabel')?.textContent?.includes(baselineLabels[index]) === true))
 const tabByText = (label) => [...panel.querySelectorAll('.cp-profileTabs [role="tab"]')].find((tab) => tab.textContent === label)
 await click(tabByText('精简'))
 check('附加规则按档位读取（精简全关）', fixedBaselineRows().every((row) => row?.querySelector('input[type="checkbox"]')?.checked === false))
@@ -416,10 +418,12 @@ check('附加规则按档位读取（精简全关）', fixedBaselineRows().every
 check('附加规则关闭时仍显示估算 token', fixedBaselineRows().every((row) => /^约 .+ token$/.test(row?.querySelector('.cp-segmentMeta')?.textContent ?? '')))
 await click(tabByText('完整'))
 check('切回完整恢复本档位勾选', fixedBaselineRows().every((row) => row?.querySelector('input[type="checkbox"]')?.checked === true))
-check('四段固定文本的 tooltip 是注入全文且保留换行', (
-  rowByText('行为契约')?.getAttribute('title')?.includes('## 工作契约\n\n- 不可逆') === true &&
-  rowByText('上下文与长任务')?.getAttribute('title')?.includes('## 上下文与长任务\n\nDSH 会在接近上限时') === true &&
-  rowByText('卡片回执')?.getAttribute('title')?.includes('## 工具卡片\n\n- 工具结果注明') === true &&
+check('六段固定文本的 tooltip 是注入全文，首行标题与行标题一致', (
+  fixedBaselineRows().every((row, index) => (row?.getAttribute('title') ?? '').split('\n')[0] === `## ${baselineLabels[index]}`) &&
+  rowByText('工作契约')?.getAttribute('title')?.includes('## 工作契约\n\n- 不可逆') === true &&
+  rowByText('请求纪律')?.getAttribute('title')?.includes('## 请求纪律\n\n本节是「信息足够就行动」') === true &&
+  rowByText('工具与输出纪律')?.getAttribute('title')?.includes('## 工具与输出纪律\n\n- 工具批次') === true &&
+  rowByText('卡片回执')?.getAttribute('title')?.includes('## 卡片回执\n\n- 工具结果注明') === true &&
   rowByText('不可信下载')?.getAttribute('title')?.includes('## 不可信下载\n\n把每个下载') === true
 ))
 const customRow = rowByText('自定义文本')
@@ -554,10 +558,13 @@ check(
 )
 
 await click(baselineRows()[0]?.querySelector('.cp-segmentLabel'))
-check('关掉行为契约后按钮进入未保存态', panel.querySelector('.cp-footNote')?.textContent?.includes('未保存') === true)
+check('关掉工作契约后按钮进入未保存态', panel.querySelector('.cp-footNote')?.textContent?.includes('未保存') === true)
 
-const behaviorCard = () => [...panel.querySelectorAll('.cp-card')].find((card) => card.querySelector('.cp-cardTitle')?.textContent === 'DSH 默认行为')
+const behaviorCard = () => [...panel.querySelectorAll('.cp-card')].find((card) => card.querySelector('.cp-msgCardTitle')?.textContent === 'DSH 默认行为')
 const behaviorSwitches = () => [...(behaviorCard()?.querySelectorAll('input[role="switch"]') ?? [])]
+check('默认行为卡走统一卡头（标题 + 说明 + 分割线），且不带 role 徽标', behaviorCard()?.querySelector('.cp-msgHead') !== null
+  && behaviorCard()?.querySelector('.cp-msgNote') !== null
+  && behaviorCard()?.querySelector('.cp-msgBadge') === null)
 const cardsNow = [...panel.querySelectorAll('.cp-card')]
 check('默认行为卡排在系统提示词卡之前', cardsNow[cardsNow.indexOf(behaviorCard()) + 1]?.querySelector('.cp-msgCardTitle')?.textContent === '系统提示词')
 check('六条行为开关默认关闭（保持宿主默认行为），且是 role=switch 不是复选行', behaviorSwitches().length === 6

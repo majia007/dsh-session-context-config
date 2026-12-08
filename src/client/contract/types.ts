@@ -82,7 +82,7 @@ export interface LiveSession {
   loaded: number
 }
 
-/** 附加规则开关(全局层):三段固定提示词 + 自定义文本(勾选才注入,未勾选也可编辑)。
+/** 附加规则开关(档位层):六段固定提示词 + 自定义文本(勾选才注入,未勾选也可编辑)。
  *  直接复用 Host 侧的类型,避免两边字段漂移时无人报错。 */
 export type BaselineState = BaselineFlags
 

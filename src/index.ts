@@ -133,7 +133,7 @@ export function apply(ctx: HostContext): void {
       const payload = args[0] as { agent?: AgentLike } | undefined
       const agent = payload?.agent as AgentLike
       environment.applyEnvironment(agent)
-      // 子代理也要注册:四段按所属根会话的档位取值,没有 scoped 段就落到全局兜底。
+      // 子代理也要注册:七段按所属根会话的档位取值,没有 scoped 段就落到全局兜底。
       baseline.apply(agent)
       if (!kit.isRootAgent(agent)) return
       ensureChannelFilter(agent)

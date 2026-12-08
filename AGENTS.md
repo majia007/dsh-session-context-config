@@ -75,7 +75,7 @@ node scripts/harness.mjs
 | `cordis.patch.yml` | 装载入口：只 insert 一行 `session-context-config` |
 | `build/` | 本地构建 preset：复刻官方 client 产物契约（client factory 形态、平台基线 externals、CSS Modules 编译与样式注入）并做基线校验 |
 | `tests/` | 直读 `src` 的单元测试（宿主侧装配与解析、状态迁移、快照形状、客户端纯函数）；回归入口按主题命名（`host` / `sections` / `refresh` / `session-decision` / `dedupe` / `instructions` / `channels` / `ask-shadow` / `diagnostics` 等），清单以 `tests/` 目录为准 |
-| `scripts/smoke.mjs` | 逻辑/DOM 冒烟：happy-dom 里装一遍 `lib/client.js`，喂假快照渲染面板与两个 chip 并点击；覆盖「+ 新建档位」悬停下拉与预设复制、默认行为卡六个开关（含 `ask_user_question` 等待改写行的秒数输入） |
+| `scripts/smoke.mjs` | 逻辑/DOM 冒烟：happy-dom 里装一遍 `lib/client.js`，喂假快照渲染面板与两个 chip 并点击；覆盖「+ 新建档位」悬停下拉与预设复制、默认行为卡六个开关（含 `ask_user_question` 等待改写行的秒数输入）、附加规则七项与默认行为卡的卡头结构 |
 | `scripts/gen-known-tools.mjs` | 从 DSH checkout 的 `docs/tool-catalog.md` 生成 `src/host/known-tools.ts`（`DSH_SRC` 可覆盖 checkout 路径） |
 | `scripts/harness.mjs` | 离线激活脚手架：按 loader 方式加载 `lib/client.js`，验 id/槽位注册/样式注入/inject face |
 | `locale/*.json` | 仅包级 title/description；**界面文案是硬编码中文，没走 locale 服务** |

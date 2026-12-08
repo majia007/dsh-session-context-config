@@ -13,6 +13,7 @@ import test from 'node:test'
 
 import {
   BASELINE_DEFAULTS,
+  BASELINE_SECTIONS,
   BASELINE_SECTION_NAME,
   BASELINE_TEXT,
   baselineSections,
@@ -24,19 +25,21 @@ function tempDir(prefix) {
   return mkdtempSync(join(tmpdir(), prefix))
 }
 
-test('默认:四段全关、自定义文本为空;缺字段回落,非布尔/非字符串被忽略', () => {
+test('默认:六段全关、自定义文本为空;缺字段回落,非布尔/非字符串被忽略', () => {
   assert.deepEqual(normalizeBaseline(undefined), { ...BASELINE_DEFAULTS, customText: '' })
   assert.deepEqual(normalizeBaseline({ contract: false }), { ...BASELINE_DEFAULTS, contract: false, customText: '' })
   assert.equal(normalizeBaseline({ contract: 'off' }).contract, false)
   assert.equal(normalizeBaseline({ contextBudget: 'off' }).contextBudget, false)
   assert.equal(normalizeBaseline({ cardReceipt: 1 }).cardReceipt, false)
+  assert.equal(normalizeBaseline({ requestDiscipline: 'off' }).requestDiscipline, false)
+  assert.equal(normalizeBaseline({ toolOutputDiscipline: 1 }).toolOutputDiscipline, false)
   assert.equal(normalizeBaseline({ customText: 42 }).customText, '')
   assert.equal(normalizeBaseline({ customText: 'x'.repeat(30000) }).customText.length, 20000)
 })
 
-test('显式勾开才注入：全关时四段固定文本都为空', () => {
+test('显式勾开才注入：全关时六段固定文本都为空', () => {
   const sections = baselineSections(() => ({ ...BASELINE_DEFAULTS }))
-  for (const key of ['contract', 'contextBudget', 'cardReceipt', 'untrustedFiles']) {
+  for (const key of Object.keys(BASELINE_TEXT)) {
     const section = sections.find((entry) => entry.name === BASELINE_SECTION_NAME[key])
     assert.equal(section?.text(), '', `${key} 默认关闭`)
   }
@@ -70,6 +73,29 @@ test('卡片回执只限制成功回执，失败仍要细节', () => {
   assert.match(BASELINE_TEXT.cardReceipt, /失败细节不受此限/)
 })
 
+test('请求纪律：先定性 / 按类型 / 拿到即答 / 禁止拖延 / 两种例外 / 延伸后置，并声明为「信息足够就行动」的分则', () => {
+  const text = BASELINE_TEXT.requestDiscipline
+  assert.match(text, /^## 请求纪律\n\n/)
+  assert.match(text, /分则（更严）/)
+  for (const keyword of ['先定性', '按类型动手', '拿到即答', '禁止拖延理由', '仅两种例外', '延伸后置']) {
+    assert.ok(text.includes(keyword), `请求纪律缺少「${keyword}」`)
+  }
+})
+
+test('工具与输出纪律：工具批次 / 不重读 / 实证 / 汇报 / 语言五条', () => {
+  const text = BASELINE_TEXT.toolOutputDiscipline
+  assert.match(text, /^## 工具与输出纪律\n\n/)
+  for (const keyword of ['工具批次', '不重读', '实证', '汇报', '语言']) {
+    assert.ok(text.includes(keyword), `工具与输出纪律缺少「${keyword}」`)
+  }
+})
+
+test('每段正文的 H2 由面板 label 派生，两处标题不会漂', () => {
+  for (const section of BASELINE_SECTIONS) {
+    assert.equal(BASELINE_TEXT[section.key].split('\n')[0], `## ${section.label}`)
+  }
+})
+
 test('上下文与长任务：声明自动压缩、禁止为省上下文缩工、用临时目录计划文件续接', () => {
   const text = BASELINE_TEXT.contextBudget
   assert.match(text, /自动压缩较早历史/)
@@ -90,15 +116,23 @@ test('上下文与长任务：声明自动压缩、禁止为省上下文缩工�
 })
 
 test('段按开关返回文本，关闭时为空串（装配层丢弃空段）', () => {
-  let baseline = { contract: true, contextBudget: true, cardReceipt: true, untrustedFiles: true, custom: false, customText: '' }
+  const allOn = () => ({
+    ...BASELINE_DEFAULTS,
+    ...Object.fromEntries(BASELINE_SECTIONS.map((section) => [section.key, true])),
+    custom: false,
+    customText: '',
+  })
+  let baseline = allOn()
   const sections = baselineSections(() => baseline)
-  assert.equal(sections.length, 5)
+  assert.equal(sections.length, BASELINE_SECTIONS.length + 1)
   for (const section of sections) assert.equal(section.interpolate, false)
+  // 表内顺序即注入顺序：第一段是工作契约，最后一段是自定义文本。
   assert.equal(sections[0].text(), BASELINE_TEXT.contract)
-  assert.equal(sections[1].text(), BASELINE_TEXT.contextBudget)
+  assert.equal(sections[1].text(), BASELINE_TEXT.requestDiscipline)
+  assert.equal(sections.at(-1).text(), '')
   baseline = { ...baseline, contract: false }
   assert.equal(sections[0].text(), '')
-  assert.equal(sections[2].text(), BASELINE_TEXT.cardReceipt)
+  assert.equal(sections[2].text(), BASELINE_TEXT.toolOutputDiscipline)
 })
 
 test('自定义文本:勾选才注入,换行原样保留,纯空白视同空段', () => {

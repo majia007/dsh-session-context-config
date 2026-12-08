@@ -45,6 +45,8 @@ test('默认预设：完整/精简/极简使用插件通用值，不是用户当
   // 附加规则是用户偏好,内置模板一律全关;用户在自己档位里勾开后才是开。
   for (const profile of [full, lean, minimal]) {
     assert.equal(profile.baseline.contract, false)
+    assert.equal(profile.baseline.requestDiscipline, false)
+    assert.equal(profile.baseline.toolOutputDiscipline, false)
     assert.equal(profile.baseline.contextBudget, false)
     assert.equal(profile.baseline.cardReceipt, false)
     assert.equal(profile.baseline.untrustedFiles, false)
