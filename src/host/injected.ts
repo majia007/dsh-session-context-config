@@ -5,8 +5,10 @@
  * 新增 kind,白名单必然漂移。面板对已知两条通道(工作区指令/时间采样)提供开关,
  * 其余 kind 用这份清单只读展示,至少能让人看见「还有谁在往请求里塞东西」。
  *
- * 只记录 user 角色;人类输入、审批/问答回执与重试消息不是宿主注入的上下文,跳过。
+ * 只记录 user 角色;人类输入、审批/问答回执与重试消息不是宿主注入的上下文,跳过,
+ * 本插件自己的续轮消息(host/max-tokens-continue.ts)同样跳过。
  */
+import { AUTO_CONTINUE_SOURCE } from './max-tokens-continue.ts'
 
 /** 注入消息的聚合结果;text 是最新一条的正文(超长截断,避免动辄 100KB 的 tooltip)。 */
 export interface InjectedChannel {
@@ -26,8 +28,11 @@ export interface InjectedMessages {
 
 const TEXT_LIMIT = 4000
 
-/** 这些 kind 不是宿主注入的上下文:人类输入/UI 回执/重试。 */
-const SKIPPED_KINDS = new Set(['user', 'user-approval', 'user-question-reply', 'retry'])
+/**
+ * 这些 kind 不是宿主注入的上下文:人类输入/UI 回执/重试。续轮消息归「输出截断后自动续轮」
+ * 开关管:列成可关闭的通道,只会让人把正在用的功能关掉。
+ */
+const SKIPPED_KINDS = new Set(['user', 'user-approval', 'user-question-reply', 'retry', AUTO_CONTINUE_SOURCE])
 
 /** 从一条消息里取 user 角色、非人类输入、可展示的文本正文。 */
 function inspect(message: unknown): { kind: string; text: string } | null {

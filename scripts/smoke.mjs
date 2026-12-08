@@ -560,11 +560,11 @@ const behaviorCard = () => [...panel.querySelectorAll('.cp-card')].find((card) =
 const behaviorSwitches = () => [...(behaviorCard()?.querySelectorAll('input[role="switch"]') ?? [])]
 const cardsNow = [...panel.querySelectorAll('.cp-card')]
 check('默认行为卡排在系统提示词卡之前', cardsNow[cardsNow.indexOf(behaviorCard()) + 1]?.querySelector('.cp-msgCardTitle')?.textContent === '系统提示词')
-check('五条行为开关默认关闭（保持宿主默认行为），且是 role=switch 不是复选行', behaviorSwitches().length === 5
+check('六条行为开关默认关闭（保持宿主默认行为），且是 role=switch 不是复选行', behaviorSwitches().length === 6
   && behaviorSwitches().every((input) => input.checked === false && input.getAttribute('role') === 'switch' && input.getAttribute('aria-checked') === 'false'))
 check('行为开关用轨道样式（cp-switchInput）', behaviorSwitches().every((input) => input.classList.contains('cp-switchInput')))
 check('状态文案紧跟标题（段/上下文与行为行共用 cp-segmentMeta，提问行用 cp-askMeta）',
-  behaviorCard()?.querySelectorAll('.cp-segmentMeta').length === 4
+  behaviorCard()?.querySelectorAll('.cp-segmentMeta').length === 5
   && behaviorCard()?.querySelector('.cp-askMeta') !== null
   && behaviorCard()?.querySelector('.cp-behaviorMeta') === null)
 const askRow = () => behaviorCard()?.querySelector('.cp-askRow')

@@ -75,7 +75,7 @@ node scripts/harness.mjs
 | `cordis.patch.yml` | 装载入口：只 insert 一行 `session-context-config` |
 | `build/` | 本地构建 preset：复刻官方 client 产物契约（client factory 形态、平台基线 externals、CSS Modules 编译与样式注入）并做基线校验 |
 | `tests/` | 直读 `src` 的单元测试（宿主侧装配与解析、状态迁移、快照形状、客户端纯函数）；回归入口按主题命名（`host` / `sections` / `refresh` / `session-decision` / `dedupe` / `instructions` / `channels` / `ask-shadow` / `diagnostics` 等），清单以 `tests/` 目录为准 |
-| `scripts/smoke.mjs` | 逻辑/DOM 冒烟：happy-dom 里装一遍 `lib/client.js`，喂假快照渲染面板与两个 chip 并点击；覆盖「+ 新建档位」悬停下拉与预设复制、默认行为卡五个开关（含 `ask_user_question` 等待改写行的秒数输入） |
+| `scripts/smoke.mjs` | 逻辑/DOM 冒烟：happy-dom 里装一遍 `lib/client.js`，喂假快照渲染面板与两个 chip 并点击；覆盖「+ 新建档位」悬停下拉与预设复制、默认行为卡六个开关（含 `ask_user_question` 等待改写行的秒数输入） |
 | `scripts/gen-known-tools.mjs` | 从 DSH checkout 的 `docs/tool-catalog.md` 生成 `src/host/known-tools.ts`（`DSH_SRC` 可覆盖 checkout 路径） |
 | `scripts/harness.mjs` | 离线激活脚手架：按 loader 方式加载 `lib/client.js`，验 id/槽位注册/样式注入/inject face |
 | `locale/*.json` | 仅包级 title/description；**界面文案是硬编码中文，没走 locale 服务** |
@@ -104,7 +104,7 @@ Host 与 Client 的文件级清单在各模块文档的组件锚点表。
 
 | 加什么 | Host | Client | 文档/测试 |
 |---|---|---|---|
-| 档位开关（如五个默认行为开关） | `ContextProfile` 字段 + `DEFAULT_PROFILES` 五个预设 + `normalizeProfile` 默认值 | `contract/types.ts` 的 `Profile` + `allOnProfile` + 对应卡片控件 | README 的档位字段说明 + `tests/defaults.test.mjs` |
+| 档位开关（如六个默认行为开关） | `ContextProfile` 字段 + `DEFAULT_PROFILES` 五个预设 + `normalizeProfile` 默认值 | `contract/types.ts` 的 `Profile` + `allOnProfile` + 对应卡片控件 | README 的档位字段说明 + `tests/defaults.test.mjs` |
 | 运行时上下文 | `CONTEXT_ORDER_NAMES`/`CONTEXT_ORDER_FALLBACK` 常量 + 关闭时的同名空影子与 assemble 过滤 | `CONTEXT_SWITCHES` 的中文名/说明 | — |
 | 系统段 | 无需登记（自动发现）；受保护段走专用开关；配套段（`tool:*` / `mcp:<server>`）强绑定来源状态，自动隐藏、不单独配置 | 需要在面板命名时补 `SECTION_OPTIONS`；配套段不列 | — |
 | 工具/组归类 | `constants.ts` 组表 + `known-tools.ts`（重跑 `pnpm gen-known-tools`） | `translations.ts` 中文说明 | `tests/defaults.test.mjs` 的组快照 |

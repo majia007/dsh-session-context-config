@@ -585,6 +585,7 @@ export function DefaultBehaviorCard({ profile, patch, askUser }: { profile: Prof
   const dedupeUserSkill = profile.injectDuplicateSkills === false
   const dedupeSkillTool = profile.dedupeSkillToolResults === true
   const dedupeRead = profile.dedupeReadInstructions === true
+  const autoContinue = profile.autoContinueOnMaxTokens === true
   // ask_user_question:官方参数结构没变才允许改写(Host 在每次快照里现算)。
   // 开关 = 本插件是否接管等待;秒数 = 接管后的等待时长(留空 = 不设期限,落 -1)。
   const askTimeout = typeof profile.askUserTimeout === 'number' ? profile.askUserTimeout : undefined
@@ -709,5 +710,15 @@ export function DefaultBehaviorCard({ profile, patch, askUser }: { profile: Prof
           ? `· 本项已停用：${askUser.message}`
           : `· ${askUser.message}`),
     ),
+    h(SwitchRow, {
+      checked: autoContinue,
+      onChange: (checked) => patch((target) => {
+        target.autoContinueOnMaxTokens = checked
+      }),
+      title: '输出截断后自动续轮',
+      meta: autoContinue ? '自动续轮' : '宿主原样',
+      desc: '模型回答因达到输出 token 上限被截断时，自动续一轮让模型接着输出，不必手动发「继续」。连续 3 次都因超长退出就停下；中间任何一次正常结束都会重置计数。',
+      tooltip: '续轮以本插件自己的来源发送，不冒充人类输入。计数只在本进程内、按会话保存，重启或恢复会话后重新计；只作用于当前档位的根会话，子代理不套用。',
+    }),
   )
 }

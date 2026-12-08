@@ -15,6 +15,8 @@
  * 状态存取(state-store)、会话工具(sessions)、档位应用(profiles)、环境事实
  * (environment)、目录(catalog)、HTTP 路由(routes)各占一个模块;本文件只做装配。
  */
+import { randomUUID } from 'node:crypto'
+
 import { BASELINE_SECTION_NAME, baselineSections, type BaselineFlags } from './baseline.ts'
 import { createBaselineRuntime } from './host/baseline-runtime.ts'
 import { CHANNELS, LEADING_CONTEXT_KINDS, OFF, PERSONA_SECTION, PERSONA_SUFFIX_SECTION } from './host/constants.ts'
@@ -22,6 +24,7 @@ import { createEnvironmentRuntime } from './host/environment.ts'
 import { createForkInheritance } from './host/fork-inherit.ts'
 import { createInjectedMessages } from './host/injected.ts'
 import { createReadInstructionTracker, pruneInstructionMessages } from './host/instructions.ts'
+import { AUTO_CONTINUE_SOURCE, AUTO_CONTINUE_TEXT, createMaxTokensContinuation } from './host/max-tokens-continue.ts'
 import { createProfileRuntime } from './host/profiles.ts'
 import { ROUTES, createRoutes } from './host/routes.ts'
 import { createSessionKit } from './host/sessions.ts'
@@ -62,6 +65,8 @@ export function apply(ctx: HostContext): void {
   const kit = createSessionKit(ctx, note)
   // 已读工作区指令去重:记录模型完整读过的文件与内容摘要(见 host/instructions.ts)。
   const readInstructions = createReadInstructionTracker(kit, note)
+  // 输出截断后自动续轮:按会话记连续超长次数(档位开关 autoContinueOnMaxTokens)。
+  const autoContinue = createMaxTokensContinuation()
   const profiles = createProfileRuntime(ctx, store, kit, note)
   // fork 认亲:宿主不写来源会话 id,只能按继承前缀的日志指纹反查(见 host/fork-inherit.ts)。
   const forkInheritance = createForkInheritance({
@@ -174,7 +179,10 @@ export function apply(ctx: HostContext): void {
     environment.releaseEnvironment(agent)
     profiles.release(agent)
     const sessionId = kit.sessionIdOf(agent)
-    if (sessionId) readInstructions.release(sessionId)
+    if (sessionId) {
+      readInstructions.release(sessionId)
+      autoContinue.release(sessionId)
+    }
   })
 
   // 工具表变化只做增量刷新(不走 applyTo):整份 release→重注册会让当前 step 的准入集
@@ -212,6 +220,52 @@ export function apply(ctx: HostContext): void {
     if (!profileId || profileId === 'none') return null
     return profiles.profileById(profileId)
   }
+
+  /**
+   * 输出 token 上限截断后的自动续轮(档位开关 autoContinueOnMaxTokens,默认关)。
+   *
+   * 落点是 session/event 的 turn/end:轮次提交后才回调、fire-and-forget,此时同步
+   * followup 排进下一轮,不会被本轮收尾吞掉。事件不带 agent/sessionId,按 session.id
+   * 从 agents registry 找 agent(与 goal-round-driver / claude-code-mods 同款),并校验
+   * agent 仍绑定该 session。只作用于套了本档位的根会话,子代理不套用。
+   * 连续次数与清零交给纯模块 host/max-tokens-continue.ts:连续 3 次超长就停。
+   * 已有排队的下一轮输入(用户或别的插件先发的消息)时不追加:那一轮会接着跑。
+   */
+  ctx.on('session/event', (...args: never[]) => {
+    try {
+      const session = args[0] as { id?: unknown } | undefined
+      const event = args[1] as { type?: unknown; data?: { reason?: { kind?: unknown } } } | undefined
+      if (event?.type !== 'turn/end' || !session) return
+      const sessionId = typeof session.id === 'string' ? session.id : null
+      if (!sessionId) return
+      const registry = ctx.agents as typeof ctx.agents & {
+        get?: (id: string) => (AgentLike & { session?: unknown; followup?: (message: unknown) => void }) | undefined
+      }
+      const agent = registry.get?.(sessionId)
+      // agent.session 与事件的 session 必须是同一个对象,避免 sessionId 撞车时续错会话。
+      if (!agent || agent.session !== session || !kit.isRootAgent(agent)) return
+      const profile = profileOf(agent)
+      if ((profile as { autoContinueOnMaxTokens?: unknown } | null)?.autoContinueOnMaxTokens !== true) {
+        // 开关关闭或该会话没套档位:清掉可能残留的连续计数,下次开启从头算。
+        autoContinue.release(sessionId)
+        return
+      }
+      const decision = autoContinue.observe(sessionId, event.data?.reason?.kind)
+      if (!decision.continue || typeof agent.followup !== 'function') return
+      // 排队输入优先:轮次结束时已有下一轮输入(用户先发的消息、别的插件排的轮次)就不插队,
+      // 追加「继续」只会在那一轮后面多出一句没头没尾的指令。本次超长照常计入连续次数。
+      const queued = agent.inbox?.nextTurn
+      if (Array.isArray(queued) && queued.length > 0) return
+      agent.followup({
+        id: randomUUID(),
+        role: 'user',
+        content: [{ type: 'text', text: AUTO_CONTINUE_TEXT }],
+        source: { kind: AUTO_CONTINUE_SOURCE },
+      })
+    } catch (error) {
+      note('auto continue', error)
+    }
+  })
 
   /** 档位只记录关掉的上下文;缺省=注入。 */
   function disabledContexts(profile: ReturnType<typeof profileOf>): Set<string> {
@@ -499,6 +553,7 @@ export function apply(ctx: HostContext): void {
     sources.dispose()
     store.flush()
     profiles.dispose()
+    autoContinue.dispose()
     if (changeTimer) clearTimeout(changeTimer)
   }, 'session-context-config: teardown')
 }

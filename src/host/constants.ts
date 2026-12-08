@@ -66,6 +66,11 @@ export interface ContextProfile {
    */
   dedupeReadInstructions: boolean
   /**
+   * 输出 token 上限截断后是否由本插件自动续一轮(默认 false = 宿主原样,停在提示行等人发「继续」)。
+   * 落点是 turn/end + agent.followup();连续超长 3 次即停、非超长结束清零(见 host/max-tokens-continue.ts)。
+   */
+  autoContinueOnMaxTokens: boolean
+  /**
    * `ask_user_question` 的档位改写(缺省 = 不介入,保持宿主 legacy 行为):
    * - `-1`:关闭超时,无限期等待;卡片仍带调用 id(断线后保留、草稿不丢、提交失败可见)。
    * - `N > 0`:前台等待 N 秒,到点工具返回 pending(不是跳过),问题仍可回答。
@@ -279,6 +284,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     injectedFirst: false,
     dedupeSkillToolResults: false,
     dedupeReadInstructions: false,
+    autoContinueOnMaxTokens: false,
     groups: { workflow: DEFER, goal: DEFER, schedule: DEFER, mcp: DEFER, devtools: DEFER, other: DEFER },
     servers: {},
     tools: {},
@@ -297,6 +303,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     injectedFirst: false,
     dedupeSkillToolResults: false,
     dedupeReadInstructions: false,
+    autoContinueOnMaxTokens: false,
     groups: { workflow: OFF, goal: OFF, schedule: OFF, mcp: DEFER, devtools: OFF, other: DEFER },
     servers: {},
     tools: {},
@@ -317,6 +324,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     injectedFirst: false,
     dedupeSkillToolResults: false,
     dedupeReadInstructions: false,
+    autoContinueOnMaxTokens: false,
     groups: {
       interaction: OFF,
       skill: OFF,
@@ -353,6 +361,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     injectedFirst: false,
     dedupeSkillToolResults: false,
     dedupeReadInstructions: false,
+    autoContinueOnMaxTokens: false,
     sections: {
       'harness:source': false,
       'app:web-surface': false,
@@ -412,6 +421,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     injectedFirst: false,
     dedupeSkillToolResults: false,
     dedupeReadInstructions: false,
+    autoContinueOnMaxTokens: false,
     groups: {
       // 参考 Pi 的精简默认：六个核心工具（工具级 force）之外一律「关闭」——不进
       // tools 数组、不占位、tool_search 也加载不到；唯独 MCP 组保持「延迟」，

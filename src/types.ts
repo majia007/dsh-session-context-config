@@ -22,6 +22,8 @@ export interface AgentLike {
     /** 日志快照(eventAt 不可用时的回退)。老宿主可能没有。 */
     snapshotEvents?: () => unknown[]
   } | null
+  /** 排队的下一轮输入(followup);自动续轮发现已有排队输入时不插队。拿不到时按「没有排队输入」处理。 */
+  inbox?: { nextTurn?: unknown } | null
   ctx?: AgentContext | null
 }
 

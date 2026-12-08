@@ -78,6 +78,7 @@ function allOnProfile(id: string, name: string): Profile {
     injectedFirst: false,
     dedupeSkillToolResults: false,
     dedupeReadInstructions: false,
+    autoContinueOnMaxTokens: false,
     groups: {},
     servers: {},
     tools: {},

@@ -64,8 +64,8 @@ export function createSessionKit(ctx: HostContext, note: (source: string, error:
   }
 
   /**
-   * 根会话判定。宿主没有 `ctx.agents.roots()`(rc.1 / rc.2 的 AgentRegistry 都只有
-   * list / turnBoundaryOf / initiator 面),旧实现每次调用都抛 TypeError、被吞后恒返回
+   * 根会话判定。宿主没有 `ctx.agents.roots()`(rc.2 起 AgentRegistry 只有 get / list /
+   * turnBoundaryOf 与 initiator 面),旧实现每次调用都抛 TypeError、被吞后恒返回
    * true,档位与通道过滤于是套到了子代理头上。唯一可靠的信号是会话头:子代理带
    * `origin: 'subagent'`;fork 会话虽带 `parentSession` 但没有 origin,仍是根会话。
    */
