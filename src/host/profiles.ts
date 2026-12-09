@@ -3,6 +3,7 @@ import { createAskShadowRuntime, type AskToolStatus } from './ask-shadow.ts'
 import type { StateStore } from './state-store.ts'
 import type { SessionKit } from './sessions.ts'
 import { effectiveState, placehold, serverOf, summaryFor, groupOf, type ToolDefinitionLike } from './tools.ts'
+import { detectShellTool } from './environment-facts.ts'
 import type { AgentLike, AgentContext, HostContext, ToolDefinition } from '../types.ts'
 
 /** 一次档位应用的计划:hidden(整体 deny)/ deferred(名→摘要)/ originals(名→完整定义)。 */
@@ -59,13 +60,17 @@ interface SearchResult {
   message: string
 }
 
-/** 人设文本里可用的占位符;名字与宿主注册的提示词变量一致(宿主在 agent-loop 里注册 model/provider)。 */
-const PERSONA_PLACEHOLDER = /\{\{(model|provider)\}\}/g
+/**
+ * 人设文本里可用的占位符:`model` / `provider` 与宿主注册的提示词变量同名;
+ * `shell` 是本插件自己加的——宿主只注册了那两个,`{{shell}}` 一旦写进别的段里
+ * 会被宿主的严格插值直接拒掉,所以它只在本插件管的人设槽位有效。
+ */
+const PERSONA_PLACEHOLDER = /\{\{(model|provider|shell)\}\}/g
 
-/** 装配上下文里人设占位符用到的最小面:当前 step 的模型选择,回落 agent 的初始路由(与宿主变量同一套回落)。 */
+/** 装配上下文里人设占位符用到的最小面:当前 step 的模型选择,回落 agent 的初始路由(与宿主变量同一套回落);`{{shell}}` 按 agent 的可见工具判定。 */
 interface PersonaScope {
   modelSelection?: { provider?: string; model?: string }
-  agent?: { options?: { provider?: string; model?: string } }
+  agent?: { options?: { provider?: string; model?: string } } | null
 }
 
 /**
@@ -73,20 +78,20 @@ interface PersonaScope {
  *
  * 覆盖段固定按 `interpolate: false` 注册——人设是自由散文,宿主的严格插值会把一个
  * 写错的花括号变成整次装配失败(请求发不出去),代价太大;所以这里只替换认得的
- * `{{model}}` / `{{provider}}`,未知名字与取不到值时原样保留。
+ * `{{model}}` / `{{provider}}` / `{{shell}}`,未知名字与取不到值时原样保留。
  */
-function renderPersona(text: string, scope?: PersonaScope): string {
+function renderPersona(text: string, scope: PersonaScope | undefined, shell: string | undefined): string {
   const model = scope?.modelSelection?.model ?? scope?.agent?.options?.model
   const provider = scope?.modelSelection?.provider ?? scope?.agent?.options?.provider
   return text.replace(PERSONA_PLACEHOLDER, (whole, name: string) => {
-    const value = name === 'model' ? model : provider
+    const value = name === 'model' ? model : name === 'provider' ? provider : shell
     return typeof value === 'string' && value.length > 0 ? value : whole
   })
 }
 
 /** 没有占位符时保持静态字符串(宿主原样收下);有占位符才注册成每次装配求值的函数。 */
-function personaText(text: string): string | ((scope?: PersonaScope) => string) {
-  return text.includes('{{') ? (scope) => renderPersona(text, scope) : text
+function personaText(text: string, shellOf: (scope?: PersonaScope) => string | undefined): string | ((scope?: PersonaScope) => string) {
+  return text.includes('{{') ? (scope) => renderPersona(text, scope, shellOf(scope)) : text
 }
 
 export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: SessionKit, note: (source: string, error: unknown) => void): ProfileRuntime {
@@ -95,6 +100,15 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
   const ask = createAskShadowRuntime(ctx, kit, note)
   let toolSearchDispose: (() => void) | null = null
   let applying = 0
+
+  /**
+   * `{{shell}}` 的取值:可见工具里有 pwsh 取 pwsh、有 bash 取 bash;都没有时 undefined(占位符原样留)。
+   * 没有 agent 时照常判定——宿主的 schemas() 对无 scope 走 unscoped 视图,面板干跑装配
+   * 就是这条路,与真实请求按同一张表展开,预览和实际才一致。
+   */
+  function shellOf(scope?: PersonaScope): string | undefined {
+    return detectShellTool(kit.visibleSchemas(scope?.agent as AgentLike | undefined).map((schema) => schema.name)) ?? undefined
+  }
 
   function profileById(id: string): ContextProfile | null {
     return store.state.profiles.find((profile) => profile.id === id) ?? null
@@ -268,7 +282,7 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
           disposers.push(agentCtx.systemPrompt.section({
             name: slot.name,
             order: agentCtx.systemPrompt.getSectionOrder(slot.orderName),
-            text: enabled ? personaText(config.text) : '',
+            text: enabled ? personaText(config.text, shellOf) : '',
             interpolate: false,
           }) as () => void)
         }

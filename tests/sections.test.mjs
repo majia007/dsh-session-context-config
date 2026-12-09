@@ -14,7 +14,7 @@ import { apply } from '../src/index.ts'
 import { ENVIRONMENT_CONTEXT } from '../src/host/constants.ts'
 import { normalizeState } from '../src/host/state.ts'
 
-function fakeHost() {
+function fakeHost({ schemas = [] } = {}) {
   const events = new Map()
   const ctx = {
     get(name) {
@@ -41,7 +41,7 @@ function fakeHost() {
     },
     tools: {
       register: () => () => {},
-      schemas: () => [],
+      schemas: () => schemas,
       definitions: () => [],
       view: () => ({ restrictableNames: [] }),
     },
@@ -273,7 +273,7 @@ function recordingAgent() {
   return { agent: { id: 's1', sessionId: 's1', session: { id: 's1', header: {} }, ctx }, sections, contexts, contextNames }
 }
 
-async function applyWithProfile(overrides) {
+async function applyWithProfile(overrides, hostOptions) {
   const home = mkdtempSync(join(tmpdir(), 'scc-persona-'))
   writeFileSync(join(home, 'session-context-config.json'), JSON.stringify({
     version: 3,
@@ -301,7 +301,7 @@ async function applyWithProfile(overrides) {
   const previousHome = process.env.DSH_HOME
   process.env.DSH_HOME = home
   try {
-    const { ctx, events } = fakeHost()
+    const { ctx, events } = fakeHost(hostOptions)
     apply(ctx)
     const recorded = recordingAgent()
     ctx.agents.roots = () => [recorded.agent]
@@ -314,8 +314,8 @@ async function applyWithProfile(overrides) {
   }
 }
 
-async function applyWithPrompt(prompt) {
-  const { sections } = await applyWithProfile({ prompt })
+async function applyWithPrompt(prompt, hostOptions) {
+  const { sections } = await applyWithProfile({ prompt }, hostOptions)
   return sections.filter((section) => section.name.startsWith('deployment:persona'))
 }
 
@@ -359,27 +359,44 @@ test('都开启且不覆盖:不注册任何影子,沿用部署配置', async () 
   assert.deepEqual(sections, [])
 })
 
-test('覆盖文本的占位符按当前模型展开;未知名字/取不到值时原样保留', async () => {
+test('覆盖文本的占位符按当前模型与 shell 展开;未知名字/取不到值时原样保留', async () => {
   const sections = await applyWithPrompt({
-    prefix: slot({ override: true, text: 'You are powered by {{model}} via {{provider}}. {{unknown}}' }),
+    prefix: slot({ override: true, text: 'Run {{shell}}; powered by {{model}} via {{provider}}. {{unknown}}' }),
     suffix: slot(),
-  })
+  }, { schemas: [{ name: 'pwsh' }, { name: 'read' }] })
   const [prefix] = sections
   // 有占位符才注册成每次装配求值的函数(宿主按 step 的模型选择调用它)。
   assert.equal(typeof prefix.text, 'function')
   // 覆盖段整体仍按字面文本注册:宿主的严格插值不参与,写错的花括号不会让装配失败。
   assert.equal(prefix.interpolate, false)
   assert.equal(
-    prefix.text({ modelSelection: { provider: 'magpie', model: 'deepseek-v4.1-flash' } }),
-    'You are powered by deepseek-v4.1-flash via magpie. {{unknown}}',
+    prefix.text({ modelSelection: { provider: 'magpie', model: 'deepseek-v4.1-flash' }, agent: { options: {} } }),
+    'Run pwsh; powered by deepseek-v4.1-flash via magpie. {{unknown}}',
   )
   // 面板的干跑装配没有 modelSelection,回落 agent 的初始路由(与宿主变量同一套回落)。
   assert.equal(
     prefix.text({ agent: { options: { provider: 'p', model: 'm' } } }),
-    'You are powered by m via p. {{unknown}}',
+    'Run pwsh; powered by m via p. {{unknown}}',
   )
-  // 取不到值时不做严格校验:占位符原样留着。
-  assert.equal(prefix.text({}), 'You are powered by {{model}} via {{provider}}. {{unknown}}')
+  // 没有 agent 时宿主的 schemas() 走 unscoped 视图(面板干跑装配就是这条路):
+  // shell 照常按全局工具表判定,模型/路由取不到才原样留着。
+  assert.equal(prefix.text({}), 'Run pwsh; powered by {{model}} via {{provider}}. {{unknown}}')
+})
+
+test('{{shell}} 跟随会话的 shell 工具:bash 环境取 bash,没有 shell 工具时原样保留', async () => {
+  const bash = await applyWithPrompt(
+    { prefix: slot({ override: true, text: 'Use {{shell}}.' }), suffix: slot() },
+    { schemas: [{ name: 'bash' }] },
+  )
+  assert.equal(bash[0].text({ agent: { options: {} } }), 'Use bash.')
+  assert.equal(bash[0].text({}), 'Use bash.')
+
+  const none = await applyWithPrompt(
+    { prefix: slot({ override: true, text: 'Use {{shell}}.' }), suffix: slot() },
+    { schemas: [{ name: 'read' }] },
+  )
+  assert.equal(none[0].text({ agent: { options: {} } }), 'Use {{shell}}.')
+  assert.equal(none[0].text({}), 'Use {{shell}}.')
 })
 
 test('工具引导强绑定工具组:terminal 隐藏时 pwsh/jobs 段自动移除,read 保留', async () => {

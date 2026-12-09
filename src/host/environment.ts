@@ -1,5 +1,5 @@
 import { ENVIRONMENT_CONTEXT, ENVIRONMENT_CONTEXT_ORDER } from './constants.ts'
-import { environmentFactsText, probeEnvironment, type EnvironmentFacts } from './environment-facts.ts'
+import { detectShellTool, environmentFactsText, probeEnvironment, type EnvironmentFacts } from './environment-facts.ts'
 import type { SessionKit } from './sessions.ts'
 import type { AgentLike, HostContext } from '../types.ts'
 
@@ -28,7 +28,7 @@ export function createEnvironmentRuntime(ctx: HostContext, kit: SessionKit, note
       const session = kit.sessionOf(agent)
       const cwd = typeof session?.header?.cwd === 'string' ? session.header.cwd : undefined
       const names = new Set(kit.visibleSchemas(agent).map((schema) => schema.name))
-      const shellTool = names.has('pwsh') ? 'pwsh' : names.has('bash') ? 'bash' : null
+      const shellTool = detectShellTool(names)
       const facts = probeEnvironment({ cwd, shellTool })
       const text = environmentFactsText(facts)
       const dispose = agent.ctx.systemPrompt.context({

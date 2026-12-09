@@ -86,6 +86,16 @@ function branchOf(head: string): string {
   return rest.split('...')[0].split(' ')[0] || 'unknown'
 }
 
+/**
+ * 从工具名里判定本会话的 shell 工具:有 `pwsh` 取 pwsh,否则有 `bash` 取 bash;
+ * 都没有时返回 null。环境事实段与 `{{shell}}` 人设占位符共用这一份判定,
+ * 避免两处各写一遍后漂移。
+ */
+export function detectShellTool(names: Iterable<string>): 'pwsh' | 'bash' | null {
+  const set = names instanceof Set ? names : new Set(names)
+  return set.has('pwsh') ? 'pwsh' : set.has('bash') ? 'bash' : null
+}
+
 /** 探测一次就固定:同一会话里不再 rerun,否则每次 git 变化都要重写请求前缀。 */
 export function probeEnvironment({ cwd, shellTool, runGit }: { cwd?: string; shellTool?: string | null; runGit?: RunGit } = {}): EnvironmentFacts {
   const shell = shellTool === 'pwsh' || shellTool === 'bash' ? shellTool : 'unknown'

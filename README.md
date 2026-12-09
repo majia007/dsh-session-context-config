@@ -113,7 +113,7 @@ server = 关闭       → 关闭
 
 `system 消息` 卡内：
 
-- **两个独立的人设槽位**：`deployment:persona-prefix`（order 0，固定身份声明之后、所有第一方指导之前，"你是谁"——角色、语气、能力边界与工作方式；改它会破坏前缀缓存）与 `deployment:persona-suffix`（order 10200，所有第一方指导之后、提示词最末，"收尾叮嘱"——环境提醒、输出格式、最后一条硬约束；改它不影响前面可复用的前缀）。两者各自一条开关 + 一条「覆盖部署文本」+ 文本域：关掉 = 不发送该槽位；不覆盖 = 沿用部署 `personaPrefix` / `personaSuffix`；覆盖且文本非空 = 替换该槽位；覆盖且为空 = 不发送该槽位。覆盖文本支持 `{{model}}` 与 `{{provider}}` 占位符（与部署模板同名），注入时按当前 step 的模型选择展开，所以人设不必写死模型名；不认识的占位符原样保留。
+- **两个独立的人设槽位**：`deployment:persona-prefix`（order 0，固定身份声明之后、所有第一方指导之前，"你是谁"——角色、语气、能力边界与工作方式；改它会破坏前缀缓存）与 `deployment:persona-suffix`（order 10200，所有第一方指导之后、提示词最末，"收尾叮嘱"——环境提醒、输出格式、最后一条硬约束；改它不影响前面可复用的前缀）。两者各自一条开关 + 一条「覆盖部署文本」+ 文本域：关掉 = 不发送该槽位；不覆盖 = 沿用部署 `personaPrefix` / `personaSuffix`；覆盖且文本非空 = 替换该槽位；覆盖且为空 = 不发送该槽位。覆盖文本支持 `{{model}}` / `{{provider}}`（与部署模板同名）与 `{{shell}}` 三个占位符：前两个按当前 step 的模型选择展开，所以人设不必写死模型名；`{{shell}}` 按本会话的 shell 工具展开成 `pwsh` 或 `bash`（工具表里两者都没有时原样保留），它是本插件自己的占位符，写进工具描述或其它插件的段里会被宿主严格插值拒绝；不认识的占位符原样保留。
 - 其余各段在同一个列表里按**实际装配顺序**排列（不再分「宿主固定段 / 工具使用引导」小区域）：`harness:identity`（-1000，最前）、人设前缀（0）、`context:file-reference`、`harness:source`、`app:web-surface`、人设后缘（10200）等，逐段开关。
 - **工具引导段（`tool:*`）不在这里配置**：它们强绑定工具状态——工具或组隐藏时 Host 自动从装配里移除，工具恢复（开启/延迟）时自动回来。复合段（`tool:jobs` / `tool:goal` / `tool:schedule` / `tool:session-query`）看成员工具，至少一个成员不是隐藏才保留。面板不列这些行，避免出现「段开关和工具开关打架」。
 - **MCP 服务器指令段（`mcp:<server>` / `mcp:<server>:tools`）不在这里配置**：它们跟随下面「工具目录」里 MCP 组与对应 server 的状态——server 隐藏（或 MCP 组关闭）时 Host 自动从装配里移除，server 恢复（开启/延迟）时自动回来。延迟只改工具的加载方式，服务器指令是使用说明，照常注入（与 `tool:*` 的延迟处理一致）。面板不列这些行。
@@ -182,7 +182,7 @@ server = 关闭       → 关闭
 
 `prompt` / `sections` / `contexts` 分别覆盖 system 消息内的人设段、其它 system 段与 runtime-context 快照：
 
-- `prompt.prefix` / `prompt.suffix` 分别控制两个部署人设槽位，各自 `enabled/override/text`：`enabled = false` → 该槽位不发送；开启且 `override = false` → 沿用部署 `personaPrefix` / `personaSuffix`；`override = true` → 用 `text` 替换该槽位（空文本 = 不发送该槽位）。两个槽位互不影响。`text` 里的 `{{model}}` / `{{provider}}` 在注入时按当前模型展开，等效于部署模板的同名变量；其它 `{{…}}` 原样保留，不做严格插值（写错的花括号不会让装配失败）。
+- `prompt.prefix` / `prompt.suffix` 分别控制两个部署人设槽位，各自 `enabled/override/text`：`enabled = false` → 该槽位不发送；开启且 `override = false` → 沿用部署 `personaPrefix` / `personaSuffix`；`override = true` → 用 `text` 替换该槽位（空文本 = 不发送该槽位）。两个槽位互不影响。`text` 里的 `{{model}}` / `{{provider}}` 在注入时按当前模型展开，等效于部署模板的同名变量；`{{shell}}` 按本会话的 shell 工具展开成 `pwsh` / `bash`（本插件独有，不在宿主的变量表里）；其它 `{{…}}` 原样保留，不做严格插值（写错的花括号不会让装配失败）。
 - `sections` 按段名过滤 system 消息：identity、宿主/插件段、checkout/Web 说明、MCP/PTC/计划模式等都可逐段关闭。人设两个槽位与附加规则段受保护，分别走专用开关；**配套段不落 `sections`**——`tool:*` 强绑定工具的启用状态（工具隐藏则引导隐藏）、`mcp:<server>` 强绑定对应 MCP server 的启用状态（server 隐藏则指令不注入），面板都不提供单独开关。段顺序由宿主 `order` 固定。
 - `contexts` 把运行时上下文逐个开关：当前工作目录、沙箱/文件策略、审批策略、根代理身份、子代理委派深度、环境事实、DSH 源码 checkout、DSH Web GUI 地址；装配里出现的新 name 会自动补行。缺省=注入，只记录关掉的项。
 - 关掉的上下文在 agent 作用域注册同名非 required 空上下文遮住 required 标志，再由最外层 `system-prompt/assemble` 按名字删除；这样 `refreshContext` 不会把 required 段（如当前工作目录）补回来。关闭当前工作目录后，模型需要自己跑 `pwd` 确认目录。

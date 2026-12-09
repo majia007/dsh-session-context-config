@@ -260,7 +260,7 @@ function PersonaBlock({ option, profile, patch, tokens, current }: {
         target.prompt[key].override = checked
       }),
       title: h('span', { className: styles.segmentLabel }, '覆盖部署文本'),
-      desc: '为空则不发送该槽位；不为空则替换部署文本。文本里的 {{model}} / {{provider}} 按当前模型展开。',
+      desc: '为空则不发送该槽位；不为空则替换部署文本。文本里的 {{model}} / {{provider}} 按当前模型展开，{{shell}} 按当前会话的 shell 工具（pwsh / bash）展开。',
       tooltip: replaced,
     }),
     h('textarea', {
