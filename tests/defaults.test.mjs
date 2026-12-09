@@ -150,7 +150,11 @@ test('默认预设：Zen 关 MCP 与第三方，连 tool_search 一起隐藏', (
 test('默认预设：Lite / Zen 提示词只做工具路由，不复述工具用法', () => {
   assert.match(LITE_PROMPT, /^You are a coding assistant powered by the \{\{model\}\} model, running inside DeepSeek Harness\./)
   assert.match(LITE_PROMPT, /<rules>/)
-  assert.match(LITE_PROMPT, /Use grep for file contents, glob for files by path, and pwsh \(PowerShell 7\)/)
+  assert.match(LITE_PROMPT, /Use the glob tool to find files by name, extension, or path pattern/)
+  assert.match(LITE_PROMPT, /Use the grep tool to search file contents/)
+  assert.match(LITE_PROMPT, /Use the \{\{shell\}\} tool to list directories and run commands/)
+  // 三条工具规则各自独立成行,不再把文件/目录/内容写进同一句(会出「列文件算哪边」的滑坡)。
+  assert.doesNotMatch(LITE_PROMPT, /Use grep for file contents, glob for files by path/)
   // 工具用法归各自的 description / 参数说明,提示词不抄第二份。
   assert.doesNotMatch(LITE_PROMPT, /old_string must match exactly/)
   assert.doesNotMatch(LITE_PROMPT, /replace_all/)

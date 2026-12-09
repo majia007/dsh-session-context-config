@@ -257,15 +257,22 @@ function defaultBaseline(): BaselineFlags {
  * 一份就是双份维护。也不写 <tools> 清单——工具说明由 tools 数组与 tool:* 引导段
  * 自动注入。
  *
- * 工具路由这一条必须留:宿主给 glob/grep 的 guidance 只点名 Unix 侧等价物
+ * 工具路由这几条必须留:宿主给 glob/grep 的 guidance 只点名 Unix 侧等价物
  * ("not shell find" / "not shell grep or rg"),没有一条管 PowerShell 的
  * Get-ChildItem / Select-String,所以 pwsh 那一路的分工只能在这里补。
+ *
+ * 规则按「动作对象」二分而不是按动词:找文件归 glob、找目录归 shell、搜内容归 grep,
+ * 每条各自带禁令——把三者写进一句会出现「列这个目录下的文件算 listing 还是 file
+ * discovery」的滑坡(实测踩过)。`{{shell}}` 由本插件按会话的 shell 工具渲染成
+ * pwsh / bash,不在宿主变量表里。
  */
 export const LITE_PROMPT = [
   'You are a coding assistant powered by the {{model}} model, running inside DeepSeek Harness. Help users inspect files, run commands, and modify code.',
   '',
   '<rules>',
-  '- Use grep for file contents, glob for files by path, and pwsh (PowerShell 7) for directory listing and running commands',
+  '- Use the glob tool to find files by name, extension, or path pattern; never enumerate files with the {{shell}} tool.',
+  '- Use the grep tool to search file contents; never search file contents with the {{shell}} tool.',
+  '- Use the {{shell}} tool to list directories and run commands; a directory listing never expands into enumerating its files.',
   '- Use edit for small changes; use write only for new files or complete rewrites',
   '- Be concise in your responses',
   '- Give the path when you mention a file',
