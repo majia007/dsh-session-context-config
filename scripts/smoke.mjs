@@ -97,7 +97,7 @@ const snapshot = {
   version: 4,
   profiles: [profile('standard', '完整', '标准档位，处理代码和资料'), profile('lean', '精简', '只留必要工具', baselineFlags(false))],
   // 新建档位下拉的模板来源:Host 快照里的当前插件内置预设,与已安装 profiles 分线。
-  defaults: [profile('pi', 'PI', '模拟 Pi', baselineFlags(false)), profile('chat', 'Chat', '仅聊天', baselineFlags(false))],
+  defaults: [profile('lite', 'Lite', '模拟 Lite', baselineFlags(false)), profile('zen', 'Zen', '模拟 Zen', baselineFlags(false))],
   lastUsedId: 'standard',
   sessions: { s1: 'standard' },
   baseline: { contract: true, requestDiscipline: true, toolOutputDiscipline: true, contextBudget: true, cardReceipt: true, untrustedFiles: true, custom: false, customText: '' },
@@ -641,10 +641,10 @@ await flush()
 const presetMenu = lastMenu()
 check('悬停展开内置预设菜单', presetMenu?.textContent?.includes('从插件内置预设新建') === true)
 const presetRows = [...(presetMenu?.querySelectorAll('.cp-row') ?? [])]
-check('菜单列出插件内置预设', presetRows.length === 2 && presetRows.map((row) => row.querySelector('.cp-rowName')?.textContent).join('/') === 'PI/Chat', presetRows.map((row) => row.querySelector('.cp-rowName')?.textContent).join('/'))
-await click(presetRows.find((row) => row.querySelector('.cp-rowName')?.textContent === 'PI'))
+check('菜单列出插件内置预设', presetRows.length === 2 && presetRows.map((row) => row.querySelector('.cp-rowName')?.textContent).join('/') === 'Lite/Zen', presetRows.map((row) => row.querySelector('.cp-rowName')?.textContent).join('/'))
+await click(presetRows.find((row) => row.querySelector('.cp-rowName')?.textContent === 'Lite'))
 const tabsAfterCopy = [...panelMenu.querySelectorAll('.cp-profileTabs [role="tab"]')]
-check('选中预设后复制为新档位并选中', tabsAfterCopy.length === tabsBeforeMenu + 1 && tabsAfterCopy.some((tab) => tab.textContent === 'PI'), tabsAfterCopy.map((tab) => tab.textContent).join('/'))
+check('选中预设后复制为新档位并选中', tabsAfterCopy.length === tabsBeforeMenu + 1 && tabsAfterCopy.some((tab) => tab.textContent === 'Lite'), tabsAfterCopy.map((tab) => tab.textContent).join('/'))
 check('复制只改草稿,保存前不碰已安装档位', panelMenu.querySelector('.cp-footNote')?.textContent?.includes('未保存') === true)
 
 const panelBlank = await mount('main')

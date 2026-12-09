@@ -134,8 +134,8 @@ test('v3 → v4:只做结构迁移,任何档位的值都不替换', () => {
   assert.equal(state.profiles[2].prompt.prefix.override, false)
   assert.deepEqual(state.profiles[3].groups, { files: 'off' })
   assert.equal(state.profiles[3].name, '我的聊天')
-  // 不凭空新增 pi;chat 也不被同名默认预设顶掉。
-  assert.equal(state.profiles.some((profile) => profile.id === 'pi'), false)
+  // 不凭空新增内置模板;chat 也不被同名默认预设顶掉。
+  assert.equal(state.profiles.some((profile) => ['pi', 'lite', 'zen'].includes(profile.id)), false)
   assert.equal(state.sessions.s1, 'custom-1')
 })
 

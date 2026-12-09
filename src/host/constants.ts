@@ -221,8 +221,23 @@ export const MINIMAL_PROMPT =
   '你是一个精简的编码代理。只做用户明确要求的事：先读后改，改动最小，不要扩展范围。\n' +
   '回复用中文，先说结论，不重复用户已知的信息。遇到不确定的取舍就问一句。'
 
-/** 旧档位 runtimeContext:false 的迁移目标:所有可选上下文一次性关掉。 */
-const OFF_OPTIONAL_CONTEXTS = Object.fromEntries(OPTIONAL_CONTEXT_NAMES.map((name) => [name, false])) as Record<string, boolean>
+/**
+ * 精简档位(极简 / Lite / Zen)关掉的上下文:可选上下文里保留 `sandbox:policy` 与
+ * `approval:policy`。
+ *
+ * 这两段在完全权限下也不是空文本——沙箱段说明「文件系统不限制修改」,审批段说明
+ * 「需要审批的动作会被自动拒绝、别请求升级」;两段合计约 100 token,却是模型判断
+ * 边界与要不要重试的唯一来源。子代理深度、环境事实、源码/Web 段与本档位无关,
+ * 连同身份段一并关掉。
+ */
+const OFF_SLIM_CONTEXTS: Record<string, boolean> = {
+  'tool:subagent:depth': false,
+  'tool:subagent_fork:depth': false,
+  [ENVIRONMENT_CONTEXT]: false,
+  'harness:source': false,
+  'app:web-surface': false,
+  [SUBAGENT_IDENTITY_CONTEXT]: false,
+}
 
 /**
  * 全部档位的默认附加规则:关闭,自定义文本为空。
@@ -235,32 +250,26 @@ function defaultBaseline(): BaselineFlags {
 }
 
 /**
- * PI 档位的初始提示词:身份行 + 行为规则(rules 措辞按 Pi 的 base prompt 风格),
- * 不写 <tools> 清单——每个开启工具的说明由 tools 数组 description 与 tool:*
- * 引导段自动注入(skill 由 skill-catalog 消息引导),提示词里再列一份就与工具面
- * 双份维护(pi 档开 skill 时就被迫同步两处)。与 tool:* 段重复的规则(如 tool:read
- * 的「用 read 不用 cat/sed」)同样不写。
+ * Lite / Zen 共用的前置提示词:身份行 + 行为规则。
  *
- * Pi 已内建 skills(docs.pi.dev/latest/skills):启动把每个技能的 name/description
- * 注入 system prompt(不放全文),正文由模型按需读取。DSH 的对应机制是
- * skill-catalog 目录消息 + `skill` 工具,因此工具面保留 skill;Pi 没有内建
- * web_fetch/web_search,所以「技能与网络」组以关闭为默认,只用工具级 force
- * 把 skill 提回注入(优先级 1 压过组的关闭 2)。
+ * 只写「什么时候用哪个工具」与回答风格,不写工具用法:pattern 语法、条数上限、
+ * `old_string` 精确匹配这些都在各自工具的 description / 参数说明里,提示词再抄
+ * 一份就是双份维护。也不写 <tools> 清单——工具说明由 tools 数组与 tool:* 引导段
+ * 自动注入。
  *
- * 身份行必须明确写「运行在 DeepSeek Harness、这是 Pi 风格预设,不是 Pi 本身」,
- * 不能伪装成 pi。MCP 是 Pi 1.0+ 的内置扩展,由档位的 MCP 组 + 自动注入的 tool_search 近似,
- * 不写死在这段 base prompt 里(Pi 的 mcp_servers 是动态段)。
+ * 工具路由这一条必须留:宿主给 glob/grep 的 guidance 只点名 Unix 侧等价物
+ * ("not shell find" / "not shell grep or rg"),没有一条管 PowerShell 的
+ * Get-ChildItem / Select-String,所以 pwsh 那一路的分工只能在这里补。
  */
-export const PI_PROMPT = [
-  'You are a coding assistant powered by the {{model}} model, running inside DeepSeek Harness with a Pi-like configuration. This is a Pi-style preset adapted to DSH, not Pi itself. Help users inspect files, run commands, and modify code.',
+export const LITE_PROMPT = [
+  'You are a coding assistant powered by the {{model}} model, running inside DeepSeek Harness. Help users inspect files, run commands, and modify code.',
   '',
   '<rules>',
-  '- Use PowerShell for file operations like listing, searching, and finding files',
-  '- Use read_image for images; use read for text files.',
-  '- Use edit for precise changes (old_string must match exactly; use replace_all to replace every match).',
-  '- Use write only for new files or complete rewrites.',
+  '- Use grep for file contents, glob for files by path, and pwsh (PowerShell 7) for directory listing and running commands',
+  '- Use edit for small changes; use write only for new files or complete rewrites',
   '- Be concise in your responses',
-  '- Show file paths clearly when working with files',
+  '- Give the path when you mention a file',
+  '- Run long-running commands, services, and daemons as background jobs',
   '</rules>',
 ].join('\n')
 
@@ -314,7 +323,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     name: '极简',
     description: '只留读写、搜索、终端与运行目录/依赖路径；交互、技能与网络、协作、编排、目标、调度、MCP、插件开发与第三方工具全部隐藏。',
     prompt: { prefix: { enabled: true, override: true, text: MINIMAL_PROMPT }, suffix: emptySlot() },
-    contexts: { ...OFF_OPTIONAL_CONTEXTS },
+    contexts: { ...OFF_SLIM_CONTEXTS },
     // MCP 组关闭 → 三个共享资源工具也隐藏;宿主 mcp-resource-servers 段正文会点名它们,
     // 段不一起关就成「提示词要求调用一个不存在的工具」。Chat 档同理(见其 sections)。
     sections: { 'mcp-resource-servers': false },
@@ -338,6 +347,103 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     },
     servers: {},
     tools: {},
+    summaries: {},
+  },
+  {
+    id: 'lite',
+    name: 'Lite',
+    description: '读取/编辑/搜索/命令工具直接可见，加载工作区指令，保留 skill 与交付物工具；MCP 与第三方工具延迟加载。',
+    prompt: { prefix: { enabled: true, override: true, text: LITE_PROMPT }, suffix: closedSlot() },
+    contexts: { ...OFF_SLIM_CONTEXTS },
+    sections: {
+      'harness:identity': false,
+      'context:file-reference': false,
+      'harness:source': false,
+      'app:web-surface': false,
+    },
+    baseline: defaultBaseline(),
+    // 全局指令与项目 AGENTS.md 照常注入，技能目录保留（skill 工具可见）。
+    channels: {},
+    // 用户 `/技能名` 的正文不重复注入：同一份正文在工具结果里已经有了。
+    injectDuplicateSkills: false,
+    injectedFirst: true,
+    dedupeSkillToolResults: true,
+    dedupeReadInstructions: true,
+    autoContinueOnMaxTokens: true,
+    groups: {
+      files: FORCE,
+      search: OFF,
+      terminal: FORCE,
+      interaction: OFF,
+      skill: OFF,
+      delegation: OFF,
+      workflow: OFF,
+      goal: OFF,
+      schedule: OFF,
+      mcp: DEFER,
+      platform: OFF,
+      devtools: OFF,
+      other: DEFER,
+    },
+    // 搜索组关闭、只把 grep/glob 用工具级 force 提回：组级 force 会连组内其它搜索
+    // 工具一起放开（装载 session-query 后，五个会话检索工具会跟着注入）。present 属
+    // interaction 组，同样靠工具级 force 保留；ask_user_question / todo_write 有意
+    // 不给——本档位不需要模型反问用户。
+    tools: {
+      skill: FORCE,
+      present: FORCE,
+      grep: FORCE,
+      glob: FORCE,
+    },
+    servers: {},
+    summaries: {},
+  },
+  {
+    id: 'zen',
+    name: 'Zen',
+    description: '只留读取/编辑/搜索/命令工具，不注入工作区指令与技能目录，MCP 与第三方工具全部关闭。',
+    prompt: { prefix: { enabled: true, override: true, text: LITE_PROMPT }, suffix: closedSlot() },
+    contexts: { ...OFF_SLIM_CONTEXTS },
+    sections: {
+      'harness:identity': false,
+      'context:file-reference': false,
+      'harness:source': false,
+      'app:web-surface': false,
+      'ui:deliverable-file-references': false,
+      // MCP 组关闭 → 三个共享资源工具隐藏，宿主 mcp-resource-servers 段正文会点名
+      // 它们，段不一起关就成「提示词要求调用一个不存在的工具」。
+      'mcp-resource-servers': false,
+    },
+    baseline: defaultBaseline(),
+    // 裸跑定位：工作区指令（含全局 AGENTS.md）与技能目录都不注入。
+    channels: { workspaceInstructions: OFF, 'skill-catalog': OFF },
+    // 技能工具随组关闭、工作区指令不注入，三个去重开关都没有对象；取值与现况一致。
+    injectDuplicateSkills: true,
+    injectedFirst: true,
+    dedupeSkillToolResults: false,
+    dedupeReadInstructions: true,
+    autoContinueOnMaxTokens: true,
+    groups: {
+      files: FORCE,
+      search: OFF,
+      terminal: FORCE,
+      interaction: OFF,
+      skill: OFF,
+      delegation: OFF,
+      workflow: OFF,
+      goal: OFF,
+      schedule: OFF,
+      mcp: OFF,
+      platform: OFF,
+      devtools: OFF,
+      other: OFF,
+    },
+    // MCP 与第三方全关 → 没有延迟工具，planFor 连 tool_search 一起隐藏。
+    tools: {
+      grep: FORCE,
+      glob: FORCE,
+    },
+    servers: {},
     summaries: {},
   },
   {
@@ -388,69 +494,6 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     },
     servers: {},
     tools: {},
-    summaries: {},
-  },
-  {
-    id: 'pi',
-    name: 'Pi',
-    description: '参考 Pi 设计理念的精简档位：只有 read / write / edit / pwsh / read_image / skill 六个工具直接可见，MCP 工具延迟、经 tool_search 按需加载，其余工具全部关闭。',
-    // 人设只保留前置(自己的 PI_PROMPT);后缘槽关闭,不发送、也不覆盖部署文本。
-    prompt: { prefix: { enabled: true, override: true, text: PI_PROMPT }, suffix: closedSlot() },
-    contexts: {
-      'sandbox:policy': false,
-      'approval:policy': false,
-      'tool:subagent:depth': false,
-      'tool:subagent_fork:depth': false,
-      'session-context-config:environment': false,
-      'harness:source': false,
-      'app:web-surface': false,
-      'subagent:identity': false,
-    },
-    sections: {
-      'harness:identity': false,
-      'context:file-reference': false,
-      'harness:source': false,
-      'app:web-surface': false,
-      'ui:deliverable-file-references': false,
-    },
-    baseline: defaultBaseline(),
-    // Pi 启动就把技能 name/description 注入 system prompt,skill-catalog 通道不关。
-    channels: {},
-    // 技能正文只按需加载一次:同一个 /技能名 手势再注入整份正文,与精简目标相反。
-    injectDuplicateSkills: false,
-    injectedFirst: false,
-    dedupeSkillToolResults: false,
-    dedupeReadInstructions: false,
-    autoContinueOnMaxTokens: false,
-    groups: {
-      // 参考 Pi 的精简默认：六个核心工具（工具级 force）之外一律「关闭」——不进
-      // tools 数组、不占位、tool_search 也加载不到；唯独 MCP 组保持「延迟」，
-      // 对应 Pi 内置 MCP 的 deferred 暴露（工具默认不声明，按需经 tool_search 加载）。
-      files: OFF,
-      search: OFF,
-      terminal: OFF,
-      interaction: OFF,
-      skill: OFF,
-      delegation: OFF,
-      workflow: OFF,
-      goal: OFF,
-      schedule: OFF,
-      mcp: DEFER,
-      platform: OFF,
-      devtools: OFF,
-      other: OFF,
-    },
-    // 需要直接可见的六个工具用工具级 force 提回注入(压过组关闭),其余保持关闭。
-    // MCP 是唯一的延迟组,因此 planFor 会照常注入 tool_search(不进档位表)。
-    tools: {
-      read: FORCE,
-      write: FORCE,
-      edit: FORCE,
-      pwsh: FORCE,
-      read_image: FORCE,
-      skill: FORCE,
-    },
-    servers: {},
     summaries: {},
   },
 ]

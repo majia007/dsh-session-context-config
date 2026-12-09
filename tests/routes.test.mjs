@@ -141,7 +141,7 @@ async function sessionStatus(routes, id) {
 test('snapshot:内置预设来自当前插件版本,不是已安装档位', async () => {
   const { routes } = harness()
   const snapshot = await routes.snapshot()
-  assert.deepEqual(snapshot.defaults.map((profile) => profile.id), ['full', 'lean', 'minimal', 'chat', 'pi'])
+  assert.deepEqual(snapshot.defaults.map((profile) => profile.id), ['full', 'lean', 'minimal', 'lite', 'zen', 'chat'])
   // 新建下拉复制的是这份模板,已安装 profiles 是另一条线。
   assert.equal(snapshot.defaults.some((profile) => profile.prompt?.prefix?.override === true), true)
 })

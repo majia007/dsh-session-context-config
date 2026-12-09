@@ -61,7 +61,7 @@ server = 关闭       → 关闭
 
 `tools` 里没有条目就是「默认」。**「默认」不带优先级、也不落盘**——它就是跟随上一层：组是「延迟」时它生效为延迟，组是「关闭」时它生效为关闭。想让某个工具在延迟/关闭的组里仍然注入，必须选「开启」（1 压 2，这才是终态）；反过来，组选「开启」时工具层的关闭与延迟全部失效（1 压 2/3）。组被关闭时子项记录**原样保留**，组重新打开即恢复。
 
-工具级的「开启」压过组与 server 的关闭/延迟，用来表达「组整体关闭、只把少数工具提回注入」——pi 档位就是这么配的（除 MCP 组「延迟」外 12 个组全部 `关闭`，`read/write/edit/pwsh/read_image/skill` 六个工具 `开启`），不必再逐个把不要的工具写成 `关闭`。
+工具级的「开启」压过组与 server 的关闭/延迟，用来表达「组整体关闭、只把少数工具提回注入」——Lite / Zen 档位就是这么配的（搜索组 `关闭`，只把 `grep` / `glob` 两个工具 `开启`；Zen 除 `files` / `terminal` 组外全部 `关闭`，也只留这两个工具级 `开启`），不必再逐个把不要的工具写成 `关闭`。
 
 ## 三态怎么落地
 
@@ -85,21 +85,22 @@ server = 关闭       → 关闭
 
 `DEFAULT_PROFILES` 是插件自带的**通用预设**，不是某台机器当前配置的副本；用户状态文件里的 `profiles` 属于用户配置。更新插件（换代码、重装 bundle、改包版本）不会改写 `profiles`，只有首次安装（没有状态文件）才会克隆这些默认值。
 
-这 5 个预设也只通过配置页「+ 新建档位」悬停下拉复制成新档位；v2/v3 旧状态迁移只做结构转换，不会用这些值替换旧档位。
+这 6 个预设也只通过配置页「+ 新建档位」悬停下拉复制成新档位；v2/v3 旧状态迁移只做结构转换，不会用这些值替换旧档位。
 
 | 预设 | 工具面 | 提示词 / 上下文 |
 |---|---|---|
 | 完整 | 文件、搜索、终端、交互、技能、平台开启；编排、目标、调度、插件开发、MCP、第三方延迟 | 人设沿用部署；全部上下文与段默认注入 |
 | 精简 | 在完整基础上隐藏编排与计划、调度、目标、插件开发；MCP 与第三方工具保持延迟 | 同上，不额外关闭上下文或段 |
-| 极简 | 文件、搜索、终端、平台开启；交互、技能、协作、编排、目标、调度、MCP、插件开发、第三方全部隐藏 | 人设使用插件内置的 `MINIMAL_PROMPT`；可选上下文全关 |
+| 极简 | 文件、搜索、终端、平台开启；交互、技能、协作、编排、目标、调度、MCP、插件开发、第三方全部隐藏 | 人设使用插件内置的 `MINIMAL_PROMPT`；可选上下文只留沙箱与审批说明 |
 | Chat | 全部组、工具、上下文、段隐藏 | 双人设槽关闭；工作区指令与时间采样两个通道关闭 |
-| Pi | 参考 Pi 设计理念的精简档位：`read` / `write` / `edit` / `pwsh` / `read_image` / `skill` 强制开启（技能目录随会话注入、正文按需加载），其余 12 个组关闭，只有 MCP 组（含三个共享资源工具）保持延迟、经 `tool_search` 按需加载 | 前置人设使用 Pi 风格提示词（首行声明由哪个模型驱动、运行在 DeepSeek Harness），后缘人设关闭；关闭 DSH 身份、源码、Web、文件引用段；保留 MCP 资源段 |
+| Lite | 文件、终端组开启；搜索组本身关闭，只用工具级「开启」点名 `grep` / `glob`；交互组只留 `present`；`skill` 用工具级「开启」提回；MCP 与第三方延迟 | 前置人设用插件内置的 `LITE_PROMPT`，后缘关闭；保留沙箱与审批说明，关掉身份、源码、Web、文件引用段；注入消息前置、三类去重与截断续轮默认开启 |
+| Zen | 在 Lite 基础上把 MCP 与第三方也全部关闭——没有延迟工具，`tool_search` 一并隐藏 | 同 Lite，另外关闭工作区指令（含全局 AGENTS.md）与技能目录、交付物文件引用段；`skill` 也不可见 |
 
-- **完整 / 精简** 沿用部署人设；**极简** 使用 `MINIMAL_PROMPT`；**Chat** 两个槽位都关闭；**Pi** 前置用 Pi 风格提示词（首行声明 `powered by the {{model}} model` 与运行在 DeepSeek Harness），后缘关闭。
+- **完整 / 精简** 沿用部署人设；**极简** 使用 `MINIMAL_PROMPT`；**Chat** 两个槽位都关闭；**Lite / Zen** 前置用 `LITE_PROMPT`（首行声明 `powered by the {{model}} model` 与运行在 DeepSeek Harness），后缘关闭。
 - **baseline**：所有内置预设默认全关（六段固定提示词与自定义文本都不注入）。附加规则是用户偏好而非档位语义，用哪个档位就自己在面板里勾；这是模板值，已安装档位以状态文件里的 `baseline` 为准。
 - **Chat** 是「只聊天」模板：所有工具与运行时上下文关闭，适合纯对话。
-- **Pi** 档位参考 Pi 的设计理念做精简运行时，不逐项复刻：直接可见的工具只有 `read/write/edit/pwsh/read_image/skill`（用工具级「开启」压过组的「关闭」），其余 12 个组**全部关闭**——不进 tools 数组、不占位、`tool_search` 也加载不到。唯一的延迟组是 MCP：对应 Pi 内置 MCP 的 deferred 暴露，工具默认不声明、需要时经 `tool_search` 取完整定义，`tool_search` 因此照常自动注入；MCP 组同时收三个共享资源工具（`list_mcp_resources` / `list_mcp_resource_templates` / `read_mcp_resource`），随组延迟——宿主 `mcp-resource-servers` 段会点名这三个工具，关掉它们就成了「提示词要求调用不存在的工具」。技能走「目录注入 + 正文按需加载」（`skill-catalog` 目录消息 + `skill` 工具；DSH 的技能目录不带路径，正文经 `skill` 工具加载），且同一份正文不重复注入（`injectDuplicateSkills: false`）。提示词只保留身份行与行为规则、不列工具清单——工具说明由 tools 数组与 `tool:*` 引导段自动注入，首行声明由当前模型驱动、运行在 DeepSeek Harness（`{{model}}` 由人设占位符按当前模型展开）；Pi `read` 的图片能力在 DSH 拆成独立的 `read_image`。保留的工具仍有 `tool:*` 引导段（强绑定工具状态，不能按档位单独关），沙箱/审批照常生效。
-- **新建档位**：直接点按钮使用「全启用」模板（所有组/工具/上下文/段默认注入）；悬停按钮出现下拉，列出当前插件版本的 5 个内置预设，选中后复制成 `custom-*` 新档位。两种方式都只改面板草稿，保存前不写状态文件，也不会切换当前会话的档位。
+- **Lite / Zen** 是精简运行时就绪档。工具面固定为 `read/write/edit/read_image` + `grep/glob` + `pwsh/job_*`：搜索组**关闭**，`grep` / `glob` 用工具级「开启」提回——组级「开启」会连组内其它搜索工具一起放开（装载 session-query 后，五个会话检索工具会跟着注入），工具级 force 只点名这两个。`present` 同理从交互组提回，`ask_user_question` / `todo_write` 有意不给。两者提示词不列工具清单、也不复述参数用法（pattern 语法、条数上限、`old_string` 精确匹配都在工具自身的 description 与参数说明里），只写工具路由与回答风格。**Lite** 保留 `skill` 与技能目录、工作区指令，MCP 与第三方延迟（`tool_search` 照常注入）；**Zen** 把 MCP 与第三方全关（没有延迟工具，`tool_search` 一并隐藏），并关闭工作区指令、技能目录与交付物文件引用段，适合不想被项目约定影响的裸跑。两者都保留沙箱与审批说明——这两段在完全权限下也不是空文本（一个是「文件系统不限制修改」，另一个是「审批请求会被自动拒绝、别请求升级」）。
+- **新建档位**：直接点按钮使用「全启用」模板（所有组/工具/上下文/段默认注入）；悬停按钮出现下拉，列出当前插件版本的 6 个内置预设，选中后复制成 `custom-*` 新档位。两种方式都只改面板草稿，保存前不写状态文件，也不会切换当前会话的档位。
 - **档位顺序**：页签行右侧的「左移 / 右移」把**当前激活的档位**在页签里挪一位（首位不能左移、末位不能右移）；这个顺序就是状态文件里 `profiles` 的数组顺序，页签、新会话 chip 与会话头部弹层都按它排列。调整只改面板草稿，点「保存」才落盘，「重新读取」会丢弃。
 
 状态版本为 v4：旧 v2/v3 读入只做**结构迁移**（prompt 双槽位、contexts/sections 旧字段、缺失的新字段与 version），所有档位的名称、组、提示词与开关原样保留（旧状态里的 `tools.tool_search` 读入时剪掉，由插件自动管理）；`DEFAULT_PROFILES` 不参与旧状态加载，也不会替换任何已有值。
@@ -314,7 +315,7 @@ channels: { workspaceInstructions: 'off', timeContext: 'off' }  // 只记录 off
 
 `lastUsedByWorkspace` 是**每个工作区的默认档位**：键是会话头 `cwd` 规范化后的绝对路径（Windows 统一小写，分隔符差异归一），值是档位 id 或 `none`。空白新会话按它取默认档位，一个工作区的选择不影响其它工作区；没有记录的工作区按「不处理」起步，在该工作区任一会话的 chip 上选一次档位即记住。映射有界保留最近 200 条。顶层 `lastUsedId` 只保留为**拿不到 cwd 时的兜底**（以及旧状态兼容）。
 
-`profiles` 是**用户配置**；`DEFAULT_PROFILES` 是插件自带的通用模板，只用于首次安装与新建下拉。两者是分开的：更新插件、重新安装 bundle、甚至升级包版本，都不会改写 `profiles`；v2/v3 旧状态迁移只做结构转换，不替换任何档位的名称、组、提示词、开关或 `baseline`，也不会把 `chat` / `pi` 自动注入旧状态。要使用 Chat/PI 模板，请在配置页「+ 新建档位」的悬停下拉里选。
+`profiles` 是**用户配置**；`DEFAULT_PROFILES` 是插件自带的通用模板，只用于首次安装与新建下拉。两者是分开的：更新插件、重新安装 bundle、甚至升级包版本，都不会改写 `profiles`；v2/v3 旧状态迁移只做结构转换，不替换任何档位的名称、组、提示词、开关或 `baseline`，也不会把 `chat` / `lite` / `zen` 自动注入旧状态。要使用这些模板，请在配置页「+ 新建档位」的悬停下拉里选。
 
 版本 2/3 读入时自动迁移到 4：`prompt.mode` 的 `inherit` → `override:false`，`replace`/`complete` → `override:true`（文本保留；complete 的整段独占语义已移除），`sections` 默认空，`baseline.inCompletePrompt` 丢弃。人设从单个 `prompt.{enabled,override,text}` 扩成 `prompt.prefix` / `prompt.suffix` 两个槽位时，旧扁平字段整体迁到 `prefix`，`suffix` 默认 `{enabled:true, override:false, text:''}`（沿用部署）。v3→v4 只补新字段与结构，不替换已有档位的值。
 
@@ -345,7 +346,7 @@ channels: { workspaceInstructions: 'off', timeContext: 'off' }  // 只记录 off
 - 运行时上下文/系统段的名字由一次干跑装配动态发现：**当前没出现、也没被关掉的空条件段不会占行**；需要提前配置一个尚未触发的条件段时，先让它在会话里出现一次。
 - 自动发现清单的 kind 开关是档位级；关闭 `subagent-settled` / `compact-checkpoint` / `runtime-context` 这类运行期消息会让对应插件收不到自己的通知，只在明确知道作用时关。
 - 工作区指令只能整组关：宿主已把同一批 AGENTS.md/CLAUDE.md 拼成一条 `<system-reminder>`，无法按文件过滤；要排除某类文件名只能在部署级配 `instructionFileCandidates` / `maxBytes`。
-- Pi 档位参考 Pi 的设计理念做精简运行时，不逐项复刻：只有 `read/write/edit/pwsh/read_image/skill` 直接可见，其余 12 个组关闭（不占位、`tool_search` 也加载不到），只有 MCP 组延迟、经自动注入的 `tool_search` 按需加载；MCP 组含 `list_mcp_resources` / `list_mcp_resource_templates` / `read_mcp_resource` 三个共享资源工具，随组延迟；技能目录随会话注入、正文经 `skill` 工具按需加载且不重复注入；保留的工具仍有 `tool:*` 引导段（强绑定工具状态，不能按档位单独关），沙箱/审批策略照常生效。
+- Lite / Zen 是精简运行时就绪档：`read/write/edit/read_image` + `grep/glob` + `pwsh/job_*` 直接可见，搜索组关闭、只用工具级「开启」点名 `grep` / `glob`（组级开启会顺带放开组内其它搜索工具）；`present` 从交互组提回，`ask_user_question` / `todo_write` 有意不给；Lite 保留 `skill`、技能目录与工作区指令，MCP 与第三方延迟；Zen 连 MCP 与第三方一起关闭（`tool_search` 随之隐藏），不注入工作区指令与技能目录。两者都保留沙箱与审批说明，跳过身份、源码、Web 段。
 - 新建下拉的预设来自 `/api/state` 的 `defaults`（当前插件版本），不是 state 里的已安装档位；复制结果是 `custom-*` 新档位，保存前只存在于面板草稿，不会改当前会话或已安装状态。
 
 ## 开发文档

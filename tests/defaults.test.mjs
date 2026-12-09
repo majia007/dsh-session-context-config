@@ -1,13 +1,15 @@
 /**
  * 插件内置预设的契约：
- * - 五个模板（full / lean / minimal / chat / pi）只在首次安装与新建下拉里用；
+ * - 六个模板（full / lean / minimal / lite / zen / chat）只在首次安装与新建下拉里用；
  * - 它们是插件通用预设，不是用户当前配置的副本；旧状态迁移只做结构转换；
- * - pi 是 Pi 风格档位：默认工具 + skill 按需加载（Pi 内建 skills，目录进 system prompt、正文按需读）。
+ * - lite / zen 是精简运行时就绪档：固定工具面（read/write/edit/read_image + grep/glob + pwsh/job_*），
+ *   搜索只用工具级 force 单开 grep/glob，不让组级 force 顺带放开组内其它搜索工具；
+ * - 精简档位保留沙箱与审批策略说明，这两段在完全权限下也不是空文本。
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { DEFAULT_PROFILES, DEFER, FORCE, MINIMAL_PROMPT, OFF, ON, PI_PROMPT } from '../src/host/constants.ts'
+import { DEFAULT_PROFILES, DEFER, FORCE, LITE_PROMPT, MINIMAL_PROMPT, OFF, ON } from '../src/host/constants.ts'
 import { effectiveState } from '../src/host/tools.ts'
 
 function profileById(id) {
@@ -16,8 +18,8 @@ function profileById(id) {
   return profile
 }
 
-test('默认预设：五档 id 与顺序稳定', () => {
-  assert.deepEqual(DEFAULT_PROFILES.map((profile) => profile.id), ['full', 'lean', 'minimal', 'chat', 'pi'])
+test('默认预设：六档 id 与顺序稳定', () => {
+  assert.deepEqual(DEFAULT_PROFILES.map((profile) => profile.id), ['full', 'lean', 'minimal', 'lite', 'zen', 'chat'])
 })
 
 test('默认预设：完整/精简/极简使用插件通用值，不是用户当前配置', () => {
@@ -38,7 +40,6 @@ test('默认预设：完整/精简/极简使用插件通用值，不是用户当
   assert.deepEqual(minimal.prompt.suffix, { enabled: true, override: false, text: '' })
   assert.equal(minimal.groups.interaction, OFF)
   assert.equal(minimal.groups.mcp, OFF)
-  assert.equal(minimal.contexts['sandbox:policy'], false)
   assert.equal(minimal.contexts['working-directory:current'], undefined)
   // MCP 组关闭会隐藏三个资源访问工具,段正文点名它们 → 段必须一起关。
   assert.equal(minimal.sections['mcp-resource-servers'], false, 'MCP 组关闭时资源段也要关')
@@ -51,6 +52,19 @@ test('默认预设：完整/精简/极简使用插件通用值，不是用户当
     assert.equal(profile.baseline.cardReceipt, false)
     assert.equal(profile.baseline.untrustedFiles, false)
     assert.equal(profile.baseline.custom, false)
+  }
+})
+
+test('默认预设：精简档位保留沙箱与审批策略说明', () => {
+  // 两段在完全权限下也有正文:沙箱段说明不限制修改,审批段说明请求会被自动拒绝。
+  for (const id of ['minimal', 'lite', 'zen']) {
+    const profile = profileById(id)
+    assert.equal(profile.contexts['sandbox:policy'], undefined, `${id} 应注入沙箱策略段`)
+    assert.equal(profile.contexts['approval:policy'], undefined, `${id} 应注入审批策略段`)
+    // 其余可选上下文照旧关掉。
+    assert.equal(profile.contexts['tool:subagent:depth'], false)
+    assert.equal(profile.contexts['harness:source'], false)
+    assert.equal(profile.contexts['app:web-surface'], false)
   }
 })
 
@@ -70,88 +84,98 @@ test('默认预设：Chat 保持全关', () => {
   assert.equal(chat.baseline.custom, false)
 })
 
-test('默认预设：Pi 只注入六个核心工具，其余全部关闭', () => {
-  const pi = profileById('pi')
-  // 六个核心工具用工具级 force 压过组关闭。
-  for (const name of ['read', 'write', 'edit', 'pwsh', 'read_image', 'skill']) {
-    assert.equal(effectiveState(pi, name), ON, `${name} 应注入`)
-    assert.equal(pi.tools[name], FORCE, `${name} 应显式强制开启`)
+test('默认预设：Lite 放开读写/搜索/命令工具面，MCP 与第三方延迟', () => {
+  const lite = profileById('lite')
+  // 文件与终端工具随组开启。
+  for (const name of ['read', 'write', 'edit', 'read_image', 'pwsh']) {
+    assert.equal(effectiveState(lite, name), ON, `${name} 应注入`)
   }
-  // 组只承载默认值：MCP 延迟（对应 Pi 内置 MCP 的 deferred 暴露），其余组关闭。
-  for (const group of ['files', 'search', 'terminal', 'interaction', 'skill', 'delegation', 'workflow', 'goal', 'schedule', 'platform', 'devtools', 'other']) {
-    assert.equal(pi.groups[group], OFF, `${group} 组应关闭`)
+  // 搜索组关闭,grep/glob 用工具级 force 单开:组级 force 会顺带放开组内其它搜索工具。
+  assert.equal(lite.groups.search, OFF)
+  for (const name of ['grep', 'glob']) {
+    assert.equal(lite.tools[name], FORCE, `${name} 应显式强制开启`)
+    assert.equal(effectiveState(lite, name), ON, `${name} 应注入`)
   }
-  assert.equal(pi.groups.mcp, DEFER, 'MCP 组应延迟')
-  // Pi 启动就把技能 name/description 注入 system prompt，目录消息（skill-catalog）不关。
-  assert.equal(pi.channels['skill-catalog'], undefined, '技能目录消息应注入')
-  assert.equal(pi.injectDuplicateSkills, false, 'Pi 不重复注入已加载过的技能正文')
-  // MCP 组延迟 → planFor 照常注入 tool_search（不进档位表）。
-  assert.equal(pi.tools.tool_search, undefined, 'tool_search 由 planFor 自动管理，不进档位表')
-  assert.equal(pi.sections['mcp-resource-servers'], undefined, 'MCP 资源段不应关闭')
-  for (const name of [
-    'apply_patch',
-    'job_kill',
-    'job_list',
-    'job_output',
-    'terminal_close',
-    'terminal_list',
-    'terminal_open',
-    'terminal_read',
-    'terminal_send',
-    'terminal_signal',
-    'web_fetch',
-    'web_search',
-    'web_extract',
-    'subagent',
-    'send_message',
-    'workflow',
-    'exit_plan_mode',
-    'create_goal',
-    'schedule_create',
-    'plugin_manager',
-    'cordis_inspect_list',
-    'load_workspace_dependencies',
-    'working_directory',
-    'lsp',
-    'session_recall',
-  ]) {
-    assert.equal(effectiveState(pi, name), OFF, `${name} 应关闭`)
+  // interaction 组关闭,只把 present 提回;ask_user_question / todo_write 有意不给。
+  assert.equal(lite.groups.interaction, OFF)
+  assert.equal(lite.tools.present, FORCE)
+  assert.equal(effectiveState(lite, 'present'), ON)
+  assert.equal(effectiveState(lite, 'ask_user_question'), OFF)
+  assert.equal(effectiveState(lite, 'todo_write'), OFF)
+  // skill 组关闭、工具级 force 提回,技能目录消息不关。
+  assert.equal(lite.groups.skill, OFF)
+  assert.equal(lite.tools.skill, FORCE)
+  assert.equal(effectiveState(lite, 'skill'), ON)
+  assert.equal(lite.channels['skill-catalog'], undefined, '技能目录消息应注入')
+  // 只有 MCP 与第三方延迟 → planFor 照常注入 tool_search。
+  assert.equal(lite.groups.mcp, DEFER)
+  assert.equal(lite.groups.other, DEFER)
+  assert.equal(effectiveState(lite, 'mcp_connector_demo'), DEFER)
+  assert.equal(lite.tools.tool_search, undefined, 'tool_search 由 planFor 自动管理，不进档位表')
+  // 插件开发/编排/目标/调度/协作全关。
+  for (const name of ['plugin_manager', 'cordis_inspect_list', 'workflow', 'create_goal', 'schedule_create', 'subagent', 'send_message']) {
+    assert.equal(effectiveState(lite, name), OFF, `${name} 应关闭`)
   }
-  assert.equal(effectiveState(pi, 'mcp_connector_demo'), DEFER, 'MCP 工具应延迟')
-  // 资源访问工具归 MCP 组 → 随组延迟;宿主 mcp-resource-servers 段点名这三个工具,
-  // 关掉它们会让提示词要求调用一个不存在的工具。
-  for (const name of ['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource']) {
-    assert.equal(effectiveState(pi, name), DEFER, `${name} 应随 MCP 组延迟`)
-    assert.equal(pi.tools[name], undefined, `${name} 不写工具级状态,跟随 MCP 组`)
-  }
-  assert.equal(pi.prompt.prefix.enabled, true)
-  assert.equal(pi.prompt.prefix.override, true)
-  assert.equal(pi.prompt.prefix.text, PI_PROMPT)
-  assert.deepEqual(pi.prompt.suffix, { enabled: false, override: false, text: '' }, 'Pi 的后缘人设关闭')
-  assert.equal(pi.baseline.contract, false)
-  assert.equal(pi.baseline.contextBudget, false)
-  assert.equal(pi.baseline.cardReceipt, false)
-  assert.equal(pi.baseline.untrustedFiles, false)
-  // 行为改写开关默认全部关闭：新装的档位保持宿主默认行为。
-  for (const profile of DEFAULT_PROFILES) {
-    assert.equal(profile.injectedFirst, false, `${profile.id} 默认不调整发送顺序`)
-    assert.equal(profile.dedupeSkillToolResults, false, `${profile.id} 默认不去重 skill 工具结果`)
-    assert.equal(profile.dedupeReadInstructions, false, `${profile.id} 默认不跳过已读工作区指令`)
-    assert.equal(profile.askUserTimeout, undefined, `${profile.id} 默认不改写 ask_user_question`)
-  }
+  assert.equal(lite.prompt.prefix.enabled, true)
+  assert.equal(lite.prompt.prefix.override, true)
+  assert.equal(lite.prompt.prefix.text, LITE_PROMPT)
+  assert.deepEqual(lite.prompt.suffix, { enabled: false, override: false, text: '' }, 'Lite 的后缘人设关闭')
 })
 
-test('默认预设：Pi 提示词是 Pi 风格，但明确运行在 DeepSeek Harness，不冒充 Pi', () => {
-  // 首行声明模型：人设覆盖文本支持 {{model}} 占位符,注入时按当前 step 的模型展开。
-  assert.match(PI_PROMPT, /^You are a coding assistant powered by the \{\{model\}\} model, running inside DeepSeek Harness with a Pi-like configuration\./)
-  assert.match(PI_PROMPT, /This is a Pi-style preset adapted to DSH, not Pi itself\./)
-  assert.match(PI_PROMPT, /<rules>/)
-  assert.match(PI_PROMPT, /Use PowerShell for file operations/)
-  assert.match(PI_PROMPT, /old_string must match exactly/)
-  // 不写 <tools> 清单:工具说明由 tools 数组与 tool:* 引导段自动注入,提示词不做第二份。
-  assert.doesNotMatch(PI_PROMPT, /<tools>/)
-  assert.doesNotMatch(PI_PROMPT, /- (read|write|edit|pwsh|read_image|skill): /)
-  assert.doesNotMatch(PI_PROMPT, /instead of cat or sed/)
-  assert.doesNotMatch(PI_PROMPT, /running inside pi, a coding agent harness/)
-  assert.doesNotMatch(PI_PROMPT, /\bbash\b/)
+test('默认预设：Zen 关 MCP 与第三方，连 tool_search 一起隐藏', () => {
+  const zen = profileById('zen')
+  for (const name of ['read', 'write', 'edit', 'read_image', 'pwsh']) {
+    assert.equal(effectiveState(zen, name), ON, `${name} 应注入`)
+  }
+  assert.equal(zen.groups.search, OFF)
+  for (const name of ['grep', 'glob']) {
+    assert.equal(zen.tools[name], FORCE)
+    assert.equal(effectiveState(zen, name), ON)
+  }
+  // MCP 与第三方全关 → 没有延迟工具,planFor 把 tool_search 放进 hidden。
+  assert.equal(zen.groups.mcp, OFF)
+  assert.equal(zen.groups.other, OFF)
+  for (const name of ['mcp_connector_demo', 'session_recall', 'plugin_manager']) {
+    assert.equal(effectiveState(zen, name), OFF, `${name} 应关闭`)
+  }
+  // MCP 组关闭 → 宿主 mcp-resource-servers 段点名三个共享资源工具,段必须一起关。
+  assert.equal(zen.sections['mcp-resource-servers'], false, 'MCP 组关闭时资源段也要关')
+  // 裸跑:工作区指令(含全局 AGENTS.md)与技能目录都不注入。
+  assert.equal(zen.channels.workspaceInstructions, OFF)
+  assert.equal(zen.channels['skill-catalog'], OFF)
+  assert.equal(zen.prompt.prefix.text, LITE_PROMPT)
+  assert.deepEqual(zen.prompt.suffix, { enabled: false, override: false, text: '' }, 'Zen 的后缘人设关闭')
+})
+
+test('默认预设：Lite / Zen 提示词只做工具路由，不复述工具用法', () => {
+  assert.match(LITE_PROMPT, /^You are a coding assistant powered by the \{\{model\}\} model, running inside DeepSeek Harness\./)
+  assert.match(LITE_PROMPT, /<rules>/)
+  assert.match(LITE_PROMPT, /Use grep for file contents, glob for files by path, and pwsh \(PowerShell 7\)/)
+  // 工具用法归各自的 description / 参数说明,提示词不抄第二份。
+  assert.doesNotMatch(LITE_PROMPT, /old_string must match exactly/)
+  assert.doesNotMatch(LITE_PROMPT, /replace_all/)
+  assert.doesNotMatch(LITE_PROMPT, /read_image for images/)
+  // 不写 <tools> 清单:工具说明由 tools 数组与 tool:* 引导段自动注入。
+  assert.doesNotMatch(LITE_PROMPT, /<tools>/)
+})
+
+test('默认预设：行为改写开关按档位取值，不统一置否', () => {
+  // 完整/精简/极简/Chat 保持宿主默认行为。
+  for (const id of ['full', 'lean', 'minimal', 'chat']) {
+    const profile = profileById(id)
+    assert.equal(profile.injectedFirst, false, `${id} 默认不调整发送顺序`)
+    assert.equal(profile.dedupeSkillToolResults, false, `${id} 默认不去重 skill 工具结果`)
+    assert.equal(profile.dedupeReadInstructions, false, `${id} 默认不跳过已读工作区指令`)
+    assert.equal(profile.askUserTimeout, undefined, `${id} 默认不改写 ask_user_question`)
+  }
+  // Lite / Zen 的现况是四个改写开关都开(dedupeSkillToolResults 在 Zen 因技能关闭无对象)。
+  for (const id of ['lite', 'zen']) {
+    const profile = profileById(id)
+    assert.equal(profile.injectedFirst, true, `${id} 前置注入消息`)
+    assert.equal(profile.dedupeReadInstructions, true, `${id} 跳过已读工作区指令`)
+    assert.equal(profile.autoContinueOnMaxTokens, true, `${id} 截断后自动续轮`)
+    assert.equal(profile.askUserTimeout, undefined, `${id} 不改写 ask_user_question`)
+  }
+  assert.equal(profileById('lite').dedupeSkillToolResults, true)
+  assert.equal(profileById('zen').dedupeSkillToolResults, false)
 })

@@ -174,7 +174,7 @@ test('状态归一化：版本不符整份作废，重复 id 去掉，坏引用�
   const base = defaultState()
   assert.equal(base.lastUsedId, 'none')
   assert.deepEqual(base.lastUsedByWorkspace, {})
-  assert.equal(base.profiles.length, 5)
+  assert.equal(base.profiles.length, 6)
 
   assert.deepEqual(normalizeState({ version: 1, profiles: [{ id: 'x' }] }), base)
 
