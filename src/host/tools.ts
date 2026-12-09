@@ -7,6 +7,7 @@
  */
 import { DEFER, FORCE, GROUPS, OFF, ON, type ContextProfile } from './constants.ts'
 import { TOOL_GUIDE_GROUPS, TOOL_GUIDE_MEMBERS } from '../tool-guides.ts'
+import { estimateTokens } from '../tokens.ts'
 
 /** 工具定义的最小面(占位与骨架只需要这三个字段)。 */
 export interface ToolDefinitionLike {
@@ -145,11 +146,41 @@ export function skeleton(schema: unknown): unknown {
   return out
 }
 
+/**
+ * 延迟占位摘要的预算(估算 token)。预算是上限不是目标:首句短就整句用,不会为了凑预算变长。
+ * 取 50 是按实测工具描述定的:首句中位约 20 token、九成在 36 token 以内,50 能让它们全部整句保留。
+ */
+export const SUMMARY_TOKEN_BUDGET = 50
+
+/**
+ * 描述首句:延迟占位的默认摘要。
+ *
+ * 首句在预算内整句保留;超预算才截,并在预算内从「子句边界 → 词边界」回退,都不命中才硬截——
+ * 从词中间切断会把「glob pattern」截成「glob patt…」,模型反而认不出工具是干什么的。
+ * 预算按估算 token 而不是字符计:同样 60 个字符,汉字约 40 token、英文只有约 17 token,
+ * 按字符截等于给英文首句不到一半的额度。省略号计入预算,结果不会超出。
+ */
 export function firstSentence(text: unknown): string {
   const clean = String(text ?? '').replace(/\s+/g, ' ').trim()
   if (!clean) return ''
-  const cut = clean.split(/(?<=[。．！？.!?])\s*/)[0] ?? clean
-  return cut.length <= 60 ? cut : `${cut.slice(0, 58)}…`
+  const sentence = clean.split(/(?<=[。．！？.!?])\s*/)[0] ?? clean
+  if (estimateTokens(sentence) <= SUMMARY_TOKEN_BUDGET) return sentence
+  // 按码点取前缀(不切断代理对),二分找「带省略号仍不超预算」的最长前缀。
+  const chars = [...sentence]
+  let length = 0
+  for (let low = 0, high = chars.length; low <= high;) {
+    const middle = (low + high) >> 1
+    if (estimateTokens(`${chars.slice(0, middle).join('')}…`) <= SUMMARY_TOKEN_BUDGET) {
+      length = middle
+      low = middle + 1
+    } else {
+      high = middle - 1
+    }
+  }
+  const prefix = chars.slice(0, length).join('')
+  const boundary = [...prefix.matchAll(/[，；、,;]|\s/g)].pop()
+  const head = (boundary === undefined ? prefix : prefix.slice(0, boundary.index)).replace(/[，；、,;\s]+$/, '')
+  return `${head || prefix}…`
 }
 
 /** 摘要优先级:server 手写 > 组手写 > 原描述首句 > 工具名。 */

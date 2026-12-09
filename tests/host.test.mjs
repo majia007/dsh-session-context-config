@@ -9,7 +9,8 @@ import test from 'node:test'
 
 import { SESSIONS_LIMIT } from '../src/host/constants.ts'
 import { defaultState, lastUsedFor, normalizeState, recordLastUsed, recordSession, WORKSPACES_LIMIT, workspaceKey } from '../src/host/state.ts'
-import { effectiveServerState, effectiveState, groupOf, hiddenCompanionSection, hiddenToolGuide, mcpSectionServer, placehold, serverOf, skeleton, summaryFor } from '../src/host/tools.ts'
+import { estimateTokens } from '../src/tokens.ts'
+import { effectiveServerState, effectiveState, firstSentence, groupOf, hiddenCompanionSection, hiddenToolGuide, mcpSectionServer, placehold, serverOf, skeleton, summaryFor, SUMMARY_TOKEN_BUDGET } from '../src/host/tools.ts'
 import { TOOL_GUIDE_GROUPS, TOOL_GUIDE_MEMBERS } from '../src/tool-guides.ts'
 import { apply, inject, name } from '../src/index.ts'
 
@@ -157,6 +158,41 @@ test('摘要优先级：server 手写 > 组手写 > 描述首句 > 工具名', (
   assert.equal(summaryFor(p, 'mcp__gitlab__list', '原文。后半句。'), '组摘要')
   assert.equal(summaryFor(profile(), 'read', '读取文件。别的描述。'), '读取文件。')
   assert.equal(summaryFor(profile(), 'read', ''), 'read')
+})
+
+test('描述首句:预算内整句保留,中英文按 token 同一额度', () => {
+  // 超过 60 个字符、但只有约 27 token:按字符截会把它切成「glob patt…」。
+  const english = 'Find files, not directories, whose paths match a glob pattern, including hidden and ignored files.'
+  assert.equal(firstSentence(english), english)
+  assert.equal(summaryFor(profile(), 'glob', english), english)
+  // 预算是上限不是目标:首句短就只取首句,不往后多带。
+  assert.equal(firstSentence('读取文件。别的描述。'), '读取文件。')
+  assert.equal(firstSentence('  \n '), '')
+})
+
+test('描述首句:超预算在子句边界回退,不带逗号,省略号计入预算', () => {
+  const sentence = `说明这个工具做什么，${'再讲清楚适用的范围与前提条件，'.repeat(20)}最后收尾。后半句不该出现。`
+  const summary = firstSentence(sentence)
+  assert.ok(summary.endsWith('前提条件…'), summary)
+  assert.ok(!summary.includes('后半句'))
+  assert.ok(estimateTokens(summary) <= SUMMARY_TOKEN_BUDGET)
+})
+
+test('描述首句:没有子句边界时退到词边界,不切断单词', () => {
+  const words = Array.from({ length: 80 }, (_, index) => `word${index}`).join(' ')
+  const summary = firstSentence(`${words}.`)
+  const head = summary.slice(0, -1)
+  assert.ok(summary.endsWith('…'))
+  // 截点后面紧跟空白:没有单词被切掉一半。
+  assert.ok(`${words}.`.startsWith(`${head} word`), summary)
+  assert.ok(!/[，；、,;\s]$/.test(head))
+  assert.ok(estimateTokens(summary) <= SUMMARY_TOKEN_BUDGET)
+})
+
+test('描述首句:完全没有边界时才硬截,结果仍不超预算', () => {
+  const summary = firstSentence(`${'汉'.repeat(200)}。`)
+  assert.match(summary, /^汉+…$/)
+  assert.ok(estimateTokens(summary) <= SUMMARY_TOKEN_BUDGET)
 })
 
 test('占位定义带延迟标记，参数保留类型', () => {
