@@ -244,6 +244,16 @@ test('工作区默认档位：按会话 cwd 记录/读取，不回落其它工�
   assert.equal(workspaceKey(''), null)
 })
 
+// 面板的「左移 / 右移」只交换草稿里的数组顺序,落盘靠的就是这条:归一化必须原样保留
+// profiles 的顺序(补 id、去重都不能重排),否则页签顺序保存后会被打回。
+test('状态归一化：profiles 数组顺序原样保留（页签左右移动靠它落盘）', () => {
+  const normalized = normalizeState({
+    version: 4,
+    profiles: [{ id: 'c', name: 'C' }, { id: 'a', name: 'A' }, { id: 'b', name: 'B' }],
+  })
+  assert.deepEqual(normalized.profiles.map((item) => item.name), ['C', 'A', 'B'])
+})
+
 test('状态归一化：工作区默认档位只留有效引用，超出上限淘汰最旧', () => {
   const normalized = normalizeState({
     version: 4,

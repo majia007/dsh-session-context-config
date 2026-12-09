@@ -351,6 +351,22 @@ export function ConfigPanel(props: { closePanel?: () => void }): ReactElement {
     setStatus(null)
   }, [draft, selectedId])
 
+  // 左右移动档位:状态里的 `profiles` 数组顺序就是页签顺序,所以在草稿里交换相邻两项即可。
+  // 选中项按 id 跟随被移动的档位,不因下标变化跳到别的档位;越界即不动。
+  const moveProfile = useCallback((delta: -1 | 1) => {
+    setDraft((current) => {
+      if (!current) return current
+      const index = current.profiles.findIndex((item) => item.id === selectedId)
+      const target = index + delta
+      if (index < 0 || target < 0 || target >= current.profiles.length) return current
+      const profiles = [...current.profiles]
+      const [moved] = profiles.splice(index, 1)
+      profiles.splice(target, 0, moved)
+      return { ...current, profiles }
+    })
+    setStatus(null)
+  }, [selectedId])
+
   const save = useCallback(async () => {
     if (!draft) return
     setBusy(true)
@@ -407,6 +423,7 @@ export function ConfigPanel(props: { closePanel?: () => void }): ReactElement {
     return h('div', { className: styles.root }, h(PanelHead, { closePanel: props?.closePanel }), h(PanelLoading))
   }
 
+  const profileIndex = draft.profiles.findIndex((item) => item.id === profile.id)
   const modeNames = presetNames(snapshot, previewMode ?? snapshot.defaultPreset) ?? presetNames(snapshot, snapshot.defaultPreset)
   const s = statsFor(profile, tools, modeNames)
   const catalogDiagnostic = tools.length === 0 ? firstDiagnostic(snapshot.diagnostics) : null
@@ -590,6 +607,30 @@ export function ConfigPanel(props: { closePanel?: () => void }): ReactElement {
                   )),
                 )
               : null,
+          ),
+          h(
+            'button',
+            {
+              className: styles.link,
+              type: 'button',
+              'data-move': 'prev',
+              onClick: () => moveProfile(-1),
+              disabled: profileIndex <= 0,
+              title: '把当前档位往前移一位（顺序随「保存」落盘）',
+            },
+            '左移',
+          ),
+          h(
+            'button',
+            {
+              className: styles.link,
+              type: 'button',
+              'data-move': 'next',
+              onClick: () => moveProfile(1),
+              disabled: profileIndex >= draft.profiles.length - 1,
+              title: '把当前档位往后移一位（顺序随「保存」落盘）',
+            },
+            '右移',
           ),
           h('button', { className: styles.link, type: 'button', onClick: removeProfile, disabled: draft.profiles.length <= 1 }, '删除当前'),
         ),
