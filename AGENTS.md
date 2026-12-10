@@ -21,7 +21,7 @@ DSH 的持久插件（bundle）：给新会话选择注入哪些工具、用哪�
 
 ## 共享基础设施（vendored 副本）
 
-四份**生成文件**（全仓一份规范源，同步渲染后随包提交；勿手改——同步会覆盖，门禁会失败）：
+五份**生成文件**（全仓一份规范源，同步渲染后随包提交；勿手改——同步会覆盖，门禁会失败）：
 
 | 文件 | 作用 |
 |---|---|
@@ -29,6 +29,7 @@ DSH 的持久插件（bundle）：给新会话选择注入哪些工具、用哪�
 | `src/host/connection-fence.ts` | connection 信任栅栏（路由的 `guard()` 包一层 `fenceRequest`，回退 403） |
 | `src/client/tokens.module.css` | 共享字号变量块，按 `cp-` 前缀生成 |
 | `tests/host-schema.mjs` | 宿主 `tools.register` 的 **output schema** 方言镜像（`assertHostOutputSchema`）：给假 `tools.register` 用，只校验 `definition.output.schema` |
+| `scripts/test-reporter-quiet.mjs` | 安静版 test reporter（`pnpm test` 默认挂它，只打失败明细 + 一行汇总） |
 
 `tests/shared-vendored.test.mjs` 是配套门禁：头行 `@<sha256>` = 正文（LF 归一）内容哈希；CSS 里禁止 `--dsh-plugin-*` 与裸 `--fs-*` / `--font-boost`；`lib/client.js` 里只允许带 `cp-` 前缀的名字。门禁读 `lib/` 产物，`pnpm test` 前先 `pnpm build`。
 
@@ -54,6 +55,8 @@ node scripts/harness.mjs
 ```
 
 `scripts/smoke.mjs` 的依赖（react/react-dom/happy-dom）来自本项目 devDependencies；它断言：触发器是 seat 结构、菜单行带 `aria-checked`、只有选中行有勾、会话头部菜单含状态块与确认块。CSS Modules 类名编译后带 `cp-` 前缀（确定性，见 `build/preset.mjs`），smoke 的类选择器与真机一致。**happy-dom 的 `window`/`document` 必须在 `require('react-dom')` 之前装成全局**：React 在模块初始化时用 `canUseDOM` 决定 `input` 事件走原生还是 IE9 polyfill，装晚了受控输入框的 `input` 事件不触发 `onChange`，模拟输入会静默不生效（断言看着绿，实际没驱动组件）。
+
+输出收敛：`pnpm build`（tsdown `--logLevel warn`，干净构建零输出、警告与错误照常）与 `pnpm test`（安静 reporter，只打失败明细 + 一行汇总）默认安静；完整日志用 `pnpm run build:verbose` / `pnpm run test:verbose`。
 
 **装到 profile**：`plugin_manager` 的 `install_bundle` 指向本目录。profile 里装成 `link:`，所以改文件即时生效、不需要重装。**client bundle 有自动热更**：桌面 boot 图里有 `@deepseek-ai/dsh-client-hmr`（HMR 事件走 `/plugins/events` SSE），Host 按固定间隔 stat-poll `lib/client.js` 的 mtime/ctime/size，变化即推 `rebuilt` 帧重挂该 entry——`pnpm build` 后约 1s 新前端自动出现，**不需要刷新或重启**（改动期间本插件的主面板会因 entry 重挂而关闭，重新打开即可）。**Host 侧不会自动更新**：Host HMR 的 chokidar watch 忽略 `**/node_modules`，link: 安装的源码目录不被 watch，`lib/index.js` 改动要走下面的 `set_plugin` 关→开或重启。**不要刷新页面**：刷新属未定义行为，会刷崩 DSH（偶尔能加载新 bundle）。崩溃恢复用错误对话框的「重启」（会重新 collect 快照），**不要点「禁用第三方插件、备份 profile patch 并重启」**（会停用全部第三方插件并改写 patch）。同版本重复安装会返回 `already-installed`，要更新得先 `remove_bundle` 再 `install_bundle`（或先改 `package.json` 的 version）。安装结果以返回里的 `application: applied` 为准。
 

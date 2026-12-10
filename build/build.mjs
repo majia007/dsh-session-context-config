@@ -37,8 +37,12 @@ function run(nodeEntry, args, label) {
 const tsdownManifest = JSON.parse(readFileSync(new URL('../node_modules/tsdown/package.json', import.meta.url), 'utf8'))
 const tsdownBin = typeof tsdownManifest.bin === 'string' ? tsdownManifest.bin : tsdownManifest.bin.tsdown
 
+// 默认安静:tsdown 只报警告与错误(干净构建零输出,失败诊断照常);完整构建日志用 --verbose 或 BUILD_VERBOSE=1。
+const verbose = process.argv.includes('--verbose') || process.env.BUILD_VERBOSE === '1'
+const tsdownArgs = ['--config', 'build/tsdown.config.mjs', ...(verbose ? [] : ['--logLevel', 'warn'])]
+
 run(localTool('typescript', 'lib/tsc.js'), ['-p', 'tsconfig.json'], 'tsc(emit lib/types)')
-run(localTool('tsdown', tsdownBin), ['--config', 'build/tsdown.config.mjs'], 'tsdown')
+run(localTool('tsdown', tsdownBin), tsdownArgs, 'tsdown')
 console.log('build: lib/index.js + lib/client.js + lib/types 已生成')
 // 桌面自带 client-hmr:Host 每 500ms stat-poll client bundle,变化即通过 /plugins/events
 // 推 rebuilt 帧,页面自动重挂该 entry(约 1s),不需要刷新或重启。Host 侧的
