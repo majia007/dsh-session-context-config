@@ -78,7 +78,7 @@ node scripts/harness.mjs
 | `cordis.patch.yml` | 装载入口：只 insert 一行 `session-context-config` |
 | `build/` | 本地构建 preset：复刻官方 client 产物契约（client factory 形态、平台基线 externals、CSS Modules 编译与样式注入）并做基线校验 |
 | `tests/` | 直读 `src` 的单元测试（宿主侧装配与解析、状态迁移、快照形状、客户端纯函数）；回归入口按主题命名（`host` / `sections` / `refresh` / `session-decision` / `dedupe` / `instructions` / `channels` / `ask-shadow` / `diagnostics` 等），清单以 `tests/` 目录为准 |
-| `scripts/smoke.mjs` | 逻辑/DOM 冒烟：happy-dom 里装一遍 `lib/client.js`，喂假快照渲染面板与两个 chip 并点击；覆盖「+ 新建档位」悬停下拉与预设复制、默认行为卡六个开关（含 `ask_user_question` 等待改写行的秒数输入）、附加规则七项与默认行为卡的卡头结构 |
+| `scripts/smoke.mjs` | 逻辑/DOM 冒烟：happy-dom 里装一遍 `lib/client.js`，喂假快照渲染面板与两个 chip 并点击；覆盖「+ 新建档位」悬停下拉与预设复制、默认行为卡六个开关（含 `ask_user_question` 等待改写行的秒数输入）、附加规则七项与默认行为卡的卡头结构、卡片与工具组卡的折叠态（含本地显示偏好）、「显示自动注入的条目」开关（收起后配套段行消失、草稿不变） |
 | `scripts/gen-known-tools.mjs` | 从 DSH checkout 的 `docs/tool-catalog.md` 生成 `src/host/known-tools.ts`（`DSH_SRC` 可覆盖 checkout 路径） |
 | `scripts/scan-sections.mjs` | 扫 DSH checkout 的 `systemPrompt.section(...)` 注册点，输出「段名 / `text` 取值形态（字面量、常量、函数…）/ 读了哪些状态 / 位置」候选表。DSH 升级或新装插件后跑一次，用来发现漏登记的配套段：**`literal` / `const`（不随会话状态变）且讲工具用法的段必须进 `COMPANION_SECTION_MEMBERS`**；读 `agentTeams`/`planState` 的是模式驱动段，不要绑工具；`id` / `call` 与解析不出段名的要人工看那一处。`pnpm scan-sections` |
 | `scripts/harness.mjs` | 离线激活脚手架：按 loader 方式加载 `lib/client.js`，验 id/槽位注册/样式注入/inject face |
@@ -96,7 +96,7 @@ Host 与 Client 的文件级清单在各模块文档的组件锚点表。
 
 ## 默认行为与跨模块契约
 
-- **开关与默认值一律挂在档位（`ContextProfile`）下，不做全局配置**：面板编辑的是档位草稿，Host 按会话所属档位解析；顶层 state 只保留 `lastUsedId`（无工作区时的兜底）、`lastUsedByWorkspace`（每工作区默认档位）、`sessions` / 顶层 `baseline` 兜底这些结构。档位是用户唯一可见的配置面，全局开关既没有归属、也无法按会话区分。唯一例外是 `tool_search`：它是延迟加载机制的基础设施，由 `planFor` 自动注入/隐藏，不做档位开关（见 Host 文档）。
+- **开关与默认值一律挂在档位（`ContextProfile`）下，不做全局配置**：面板编辑的是档位草稿，Host 按会话所属档位解析；顶层 state 只保留 `lastUsedId`（无工作区时的兜底）、`lastUsedByWorkspace`（每工作区默认档位）、`sessions` / 顶层 `baseline` 兜底这些结构。档位是用户唯一可见的配置面，全局开关既没有归属、也无法按会话区分。唯一例外是 `tool_search`：它是延迟加载机制的基础设施，由 `planFor` 自动注入/隐藏，不做档位开关（见 Host 文档）。面板的**显示偏好**（卡片/工具组折叠态、「显示自动注入的条目」）也不进档位——它们只改面板呈现，存 `src/client/panel/prefs.ts`，跨设备/清缓存即回到默认。
 - **同规则双端双份**：档位解析与三态落地在 Host（`src/host/tools.ts`）与 Client（`src/client/state/resolve.ts`）各一份，改一侧必改另一侧；面板显示的四态必须与 Host 实际落地一致。
 - **切换档位会重建整个工具表与前缀缓存**：面向用户的确认话术写在菜单里，改这段行为时同步它。
 - **新会话 hero 行的行级排布归 `dsh-remote-web-ui`**：本插件只用槽位 `order` 落位，不写 `.heroOptions` 或父层样式——多个插件各改一层会互相踩，胜负还取决于样式注入顺序。

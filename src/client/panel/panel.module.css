@@ -274,6 +274,7 @@
   border-color: var(--dsw-alias-state-business-primary);
 }
 
+/* 工具组卡头整块可点折叠(组状态分段已用 stopPropagation 隔离),所以给手型光标。 */
 .groupHead {
   display: flex;
   align-items: center;
@@ -281,6 +282,19 @@
   padding: 0 0 8px;
   margin-bottom: 2px;
   border-bottom: 0.5px solid var(--dsw-alias-border-l4);
+  cursor: pointer;
+}
+
+/* 折叠后只留卡头:去掉分割线与头下的 8+2px 留白,卡片内距上下对称。 */
+.groupCard[data-open='0'] .groupHead {
+  padding-bottom: 0;
+  margin-bottom: 0;
+  border-bottom: 0;
+}
+
+/* 组卡正文:行宽由卡片内距决定,这一层只是折叠容器与样式锚点(不做二次内距)。 */
+.groupBody {
+  display: block;
 }
 
 .groupName {
@@ -295,6 +309,13 @@
 
 .push {
   margin-left: auto;
+}
+
+/* 卡头右侧的状态控件与提示图标成组:与卡头折叠热区隔开(交互元素不嵌套)。 */
+.groupHeadActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 /* 状态分段的说明标记:四态在组层的「开启/默认」字面太近,用一个问号标出这里可悬停。 */
@@ -787,9 +808,12 @@
   flex: none;
 }
 
+/* 卡头整块是折叠热区(点标题、说明、留白都能收展):箭头按钮负责键盘与读屏,
+   鼠标热区省得瞄准那个小三角。卡头里的附加控件自带 stopPropagation,不跟着折叠。 */
 .msgHead {
   padding: 12px 16px 10px;
   border-bottom: 0.5px solid var(--dsw-alias-border-l4);
+  cursor: pointer;
 }
 
 .msgTitleRow {
@@ -831,6 +855,97 @@
   font-size: var(--cp-fs-12, 12px);
   line-height: calc(18px + var(--cp-font-boost, 0px));
   color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
+}
+
+/* 折叠箭头:行高与标题一致(20px + boost),与标题行的盒子中心对齐。 */
+.msgToggle {
+  appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: calc(20px + var(--cp-font-boost, 0px));
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-xs, 4px);
+  background: none;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
+  cursor: pointer;
+}
+
+.msgToggle:hover {
+  color: var(--dsw-alias-label-primary);
+}
+
+.msgToggle:focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 1px;
+}
+
+/* 箭头朝右 = 收起状态,展开后转 90 度朝下。 */
+.msgChevron {
+  display: inline-block;
+  font-size: var(--cp-fs-11, 11px);
+  line-height: 1;
+  transition: transform 120ms ease;
+}
+
+.msgChevron[data-open='true'] {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msgChevron {
+    transition: none;
+  }
+}
+
+/* 折叠时只显示卡头、不画分割线;头下内距补成 12px,与头内距对称(不留半截留白)。 */
+.msgCard[data-open='0'] .msgHead {
+  padding-bottom: 12px;
+  border-bottom: 0;
+}
+
+/* 卡头里的附加控件(如自动注入条目的显示开关):排在说明下方,与标题行同左缘。 */
+.msgHeadExtra {
+  padding-top: 8px;
+}
+
+/* 「显示自动注入的条目」:轨道开关在行首 + 一行说明。单行行高,所以轨道不用
+   行为行的 2px 上边距(那个偏移是给多行说明对齐首行文字用的)。 */
+.msgSwitchRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.msgSwitchRow .switchInput {
+  margin: 0;
+}
+
+.msgSwitchText {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.msgSwitchLabel {
+  font-size: var(--cp-fs-12, 12px);
+  line-height: calc(18px + var(--cp-font-boost, 0px));
+  color: var(--dsw-alias-label-secondary);
+}
+
+.msgSwitchMeta {
+  flex: none;
+  font-size: var(--cp-fs-12, 12px);
+  line-height: calc(18px + var(--cp-font-boost, 0px));
+  color: var(--dsw-alias-label-caption, var(--dsw-alias-label-secondary));
+  font-variant-numeric: tabular-nums;
 }
 
 .msgBody {

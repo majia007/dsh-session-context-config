@@ -2,7 +2,7 @@
  * 配置面板:档位草稿(增删改名/组/server/工具状态/摘要)、系统提示词与基线开关、
  * 保存与预览。草稿干净时跟随快照镜像,脏时冻结;写成功后按响应快照重建并置干净。
  */
-import { createElement as h, useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+import { createElement as h, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives'
 import { Glyph, Help } from '../menu/icons.ts'
 import { Popover } from '../menu/popup.ts'
@@ -11,8 +11,9 @@ import { loadSnapshot, request, setSnapshot, emit } from '../state/store.ts'
 import { effective, formatTokens, NONE, ON, presetNames, statsFor } from '../state/resolve.ts'
 import type { CatalogTool, Profile, Snapshot } from '../contract/types.ts'
 import { GROUP_STATES, GROUP_STATE_HINT, CHANNEL_CARDS } from './options.ts'
-import { ChannelCard, DefaultBehaviorCard, ObservedMessagesCard, SectionHeading, SnapshotCard, SystemMessageCard } from './cards.ts'
+import { ChannelCard, CardToggle, DefaultBehaviorCard, ObservedMessagesCard, SectionHeading, SnapshotCard, SystemMessageCard } from './cards.ts'
 import { DEFAULT_BASELINE, draftOf, type PanelDraft } from './draft.ts'
+import { readPref, writePref } from './prefs.ts'
 import { stateTag, toolRow } from './group-cards.ts'
 import { ProfileTabs } from './ProfileTabs.ts'
 import { fatalDiagnostics } from '../state/diagnostics.ts'
@@ -145,6 +146,72 @@ function PanelLoading(): ReactElement {
         h('span', { className: styles.skelHead }),
         ...rows.map((width, row) => h('span', { className: styles.skelLine, key: row, style: { width: `${width}%` } })),
       )),
+    ),
+  )
+}
+
+/**
+ * 工具组卡片:卡头(折叠箭头 + 组名 + 计数 + 组状态)可点整块折叠,与消息卡同一套折叠手感。
+ *
+ * 组状态分段与问号提示必须与卡头热区隔开(stopPropagation):它们是交互控件,
+ * 点「延迟」不该顺带把这一组收起来。折叠态按组 id 记在显示偏好里,与卡片折叠同源。
+ */
+function ToolGroupCard({ groupId, title, count, serverCount, state, onState, customized, onClear, children }: {
+  groupId: string
+  title: string
+  count: number
+  serverCount: number
+  state: string
+  onState(next: string): void
+  customized: boolean
+  onClear(): void
+  children?: ReactNode
+}): ReactElement {
+  const pref = `group:${groupId}`
+  const [open, setOpen] = useState(() => readPref(pref, true))
+  const bodyId = useId()
+  const toggle = (): void => {
+    setOpen(!open)
+    writePref(pref, !open)
+  }
+  return h(
+    'div',
+    { className: `${styles.card} ${styles.groupCard}`, 'data-open': open ? '1' : '0' },
+    h(
+      'div',
+      { className: styles.groupHead, onClick: toggle },
+      h(CardToggle, { title: `${title} 组`, open, controls: bodyId, onToggle: toggle }),
+      h('span', { className: styles.groupName }, title),
+      h('span', { className: styles.count }, `${count} 个`),
+      serverCount > 0 ? h('span', { className: styles.mini }, `${serverCount} 个 server`) : null,
+      h(
+        'span',
+        {
+          className: `${styles.push} ${styles.groupHeadActions}`,
+          onClick: (event: { stopPropagation(): void }) => event.stopPropagation(),
+        },
+        // 组层「开启」与「默认」字面太近:问号标记说明这里有悬停提示。
+        h('span', { className: styles.hintIcon, title: GROUP_STATE_HINT }, h(Help, { size: 13 })),
+        h(SegmentedControl, {
+          id: `scc-group-${groupId}`,
+          value: state,
+          options: GROUP_STATES,
+          onChange: onState,
+          label: `${title}组状态`,
+        }),
+      ),
+    ),
+    h(
+      'div',
+      { className: styles.groupBody, id: bodyId, hidden: !open },
+      children,
+      groupId === 'mcp' || !customized
+        ? null
+        : h(
+            'button',
+            { className: styles.clear, type: 'button', onClick: onClear },
+            '清除本组工具级设置',
+          ),
     ),
   )
 }
@@ -452,25 +519,18 @@ export function ConfigPanel(props: { closePanel?: () => void }): ReactElement {
     const groupState = profile.groups?.[group.id] ?? ON
     const customized = list.some((tool) => (profile.tools?.[tool.name] ?? ON) !== ON)
     return h(
-      'div',
-      { className: styles.card, key: group.id },
-      h(
-        'div',
-        { className: styles.groupHead },
-        h('span', { className: styles.groupName }, group.title),
-        h('span', { className: styles.count }, `${list.length} 个`),
-        group.id === 'mcp' && servers.length > 0 ? h('span', { className: styles.mini }, `${servers.length} 个 server`) : null,
-        h('span', { className: styles.push }),
-        // 组层「开启」与「默认」字面太近:问号标记说明这里有悬停提示。
-        h('span', { className: styles.hintIcon, title: GROUP_STATE_HINT }, h(Help, { size: 13 })),
-        h(SegmentedControl, {
-          id: `scc-group-${group.id}`,
-          value: groupState,
-          options: GROUP_STATES,
-          onChange: (next) => setGroupState(group.id, next),
-          label: `${group.title}组状态`,
-        }),
-      ),
+      ToolGroupCard,
+      {
+        key: group.id,
+        groupId: group.id,
+        title: group.title,
+        count: list.length,
+        serverCount: group.id === 'mcp' ? servers.length : 0,
+        state: groupState,
+        onState: (next: string) => setGroupState(group.id, next),
+        customized,
+        onClear: () => clearGroupTools(group.id),
+      },
       group.id === 'mcp'
         ? [
             // 先列组级资源访问区,再列各 server 块:位置固定,不随 server 增减漂移。
@@ -512,13 +572,6 @@ export function ConfigPanel(props: { closePanel?: () => void }): ReactElement {
             }),
           ]
         : list.map((tool) => toolRow(tool, profile, setToolState)),
-      group.id === 'mcp' || !customized
-        ? null
-        : h(
-            'button',
-            { className: styles.clear, type: 'button', onClick: () => clearGroupTools(group.id) },
-            '清除本组工具级设置',
-          ),
     )
   })
 

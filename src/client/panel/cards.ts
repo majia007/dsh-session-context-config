@@ -1,5 +1,5 @@
-/** 配置页卡片:ConfigCard 统一卡头,按最终请求里的消息分卡;system 卡内每段单独开关。 */
-import { createElement as h, Fragment, useState, type ReactElement, type ReactNode } from 'react'
+/** 配置页卡片:ConfigCard 统一卡头(可折叠),按最终请求里的消息分卡;system 卡内每段单独开关。 */
+import { createElement as h, Fragment, useId, useState, type ReactElement, type ReactNode } from 'react'
 import { BASELINE_SECTIONS, BASELINE_SECTION_NAME, BASELINE_TEXT } from '../../baseline.ts'
 import { estimateTokens } from '../../tokens.ts'
 import { COMPANION_SECTION_MEMBERS, expandCompanionMembers, isCompanionSectionName } from '../../tool-guides.ts'
@@ -7,6 +7,7 @@ import { formatTokens, OFF, effective } from '../state/resolve.ts'
 import type { AskToolStatus, CatalogTool, ChannelPreview, ObservedChannel, Profile, PromptContextState, Snapshot } from '../contract/types.ts'
 import { stateTag } from './group-cards.ts'
 import { DEFAULT_BASELINE } from './draft.ts'
+import { readPref, writePref } from './prefs.ts'
 import {
   CONTEXT_SWITCHES,
   KNOWN_CHANNEL_IDS,
@@ -36,27 +37,78 @@ type SectionEntry = Snapshot['sections'][number]
 // 名字直接从段常量派生:新增一段漏加这里,它会在段列表里多出一行(与附加规则区重复)。
 const BASELINE_NAMES = new Set(Object.values(BASELINE_SECTION_NAME))
 
+/** 折叠态按卡片标题记住:切页签、重开面板都保持用户的展开选择(只存浏览器本地)。 */
+const CARD_PREF = 'card:'
+
+/** 「显示自动注入的条目」也是显示偏好,按页面记住,默认显示(与加开关之前一致)。 */
+const AUTO_PREF = 'sections:auto'
+
 /**
- * 配置页卡片（本目录公共组件）:卡头(标题 + 可选 role 徽标 + 说明) + 分割线 + 正文。
+ * 折叠箭头按钮(卡头热区里的键盘 / 读屏入口)。
+ *
+ * 鼠标点整块卡头也能收展,这个按钮是给键盘和读屏用的显式入口;自身的 click 要
+ * stopPropagation,否则与外层热区的 handler 各跑一次、一开一合等于没动。
+ */
+export function CardToggle({ title, open, controls, onToggle }: {
+  /** 折叠对象的可读名(用于 aria-label「收起「xxx」」)。 */
+  title: string
+  open: boolean
+  controls: string
+  onToggle(): void
+}): ReactElement {
+  return h(
+    'button',
+    {
+      type: 'button',
+      className: styles.msgToggle,
+      'aria-expanded': open,
+      'aria-controls': controls,
+      'aria-label': open ? `收起「${title}」` : `展开「${title}」`,
+      title: open ? '收起' : '展开',
+      onClick: (event: { stopPropagation(): void }) => {
+        event.stopPropagation()
+        onToggle()
+      },
+    },
+    h('span', { className: styles.msgChevron, 'data-open': open ? 'true' : 'false', 'aria-hidden': 'true' }, '▸'),
+  )
+}
+
+/**
+ * 配置页卡片（本目录公共组件）:可折叠卡头(折叠箭头 + 标题 + 可选 role 徽标 + 说明) + 分割线 + 正文。
  *
  * 消息卡传 role(它是请求里的一条消息);「DSH 默认行为」这类配置卡省略 role,
  * 但共用同一套卡头。新卡片复用它,不要自己拼 `card + cardTitle + hint`。
+ *
+ * 整块卡头是折叠热区(点标题、说明、留白都收起/展开);卡头里的附加控件放在
+ * `headExtra`,外层用 stopPropagation 与热区隔开——交互元素不嵌套,点开关不会连着折叠。
+ * 正文折叠时用 `hidden` 而非卸载:格子里有输入框(手动添加 kind、人设文本),卸载会丢半截输入。
  */
-export function ConfigCard({ role, title, note, children }: {
+export function ConfigCard({ role, title, note, headExtra, children }: {
   role?: 'developer' | 'user'
   title: string
   note: string
+  /** 卡头里说明下方的附加控件(如「显示自动注入的条目」开关);点它不触发折叠。 */
+  headExtra?: ReactNode
   children?: ReactNode
 }): ReactElement {
+  const pref = `${CARD_PREF}${title}`
+  const [open, setOpen] = useState(() => readPref(pref, true))
+  const bodyId = useId()
+  const toggle = (): void => {
+    setOpen(!open)
+    writePref(pref, !open)
+  }
   return h(
     'section',
-    { className: `${styles.card} ${styles.msgCard}` },
+    { className: `${styles.card} ${styles.msgCard}`, 'data-open': open ? '1' : '0' },
     h(
       'div',
-      { className: styles.msgHead },
+      { className: styles.msgHead, onClick: toggle },
       h(
         'div',
         { className: styles.msgTitleRow },
+        h(CardToggle, { title, open, controls: bodyId, onToggle: toggle }),
         h('h2', { className: styles.msgCardTitle }, title),
         // 徽标只表达消息角色:不是消息的卡不传 role,标题行就只有标题。
         role === undefined
@@ -64,8 +116,48 @@ export function ConfigCard({ role, title, note, children }: {
           : h('span', { className: `${styles.msgBadge} ${role === 'developer' ? styles.msgBadgeSystem : ''}` }, `role: ${role}`),
       ),
       h('p', { className: styles.msgNote }, note),
+      headExtra === undefined
+        ? null
+        : h(
+            'div',
+            { className: styles.msgHeadExtra, onClick: (event: { stopPropagation(): void }) => event.stopPropagation() },
+            headExtra,
+          ),
     ),
-    h('div', { className: styles.msgBody }, children),
+    h('div', { className: styles.msgBody, id: bodyId, hidden: !open }, children),
+  )
+}
+
+/**
+ * 「显示自动注入的条目」:只控制配套段行在列表里显不显示,不写档位——
+ * 那些段是否注入由绑定工具的终态决定(Host 的 `hiddenCompanionSection`)。
+ * 语义是「显示/隐藏」而不是「开启/关闭注入」,所以用轨道开关,与行内的复选行分开。
+ */
+function AutoSectionsSwitch({ count, shown, onChange }: {
+  count: number
+  shown: boolean
+  onChange(shown: boolean): void
+}): ReactElement {
+  return h(
+    'label',
+    {
+      className: styles.msgSwitchRow,
+      title: '自动注入的条目（tool:* 工具引导、mcp:<server> 服务器指令等配套段）由绑定工具的终态决定是否注入，不能单独开关。这里的开关只控制它们在段列表里显不显示，不影响实际注入。',
+    },
+    h('input', {
+      type: 'checkbox',
+      role: 'switch',
+      className: styles.switchInput,
+      checked: shown,
+      'aria-checked': shown,
+      onChange: (event: { target: { checked: boolean } }) => onChange(event.target.checked),
+    }),
+    h(
+      'span',
+      { className: styles.msgSwitchText },
+      h('span', { className: styles.msgSwitchLabel }, '显示自动注入的条目'),
+      h('span', { className: styles.msgSwitchMeta }, shown ? `共 ${count} 项 · 跟随工具状态` : `已隐藏 ${count} 项`),
+    ),
   )
 }
 
@@ -339,7 +431,14 @@ export function SystemMessageCard({ profile, patch, patchBaseline, sections, too
   // (退出工具不可见,只剩用户手动 /plan off)。
   const exitPlanHidden = effective(profile, { name: 'exit_plan_mode', group: 'workflow', server: null }) === OFF
 
-  const sectionRows = orderedSections(sections, disabled, serverNames).map((option) => {
+  const options = orderedSections(sections, disabled, serverNames)
+  // 自动注入的条目(配套段)的显隐是显示偏好,不写档位:关掉只是把行收起来,
+  // 它们注不注入仍由绑定工具的终态决定。默认显示,与加开关之前的行为一致。
+  const autoCount = options.filter((option) => option.companion === true).length
+  const [showAuto, setShowAuto] = useState(() => readPref(AUTO_PREF, true))
+  const rows = showAuto ? options : options.filter((option) => option.companion !== true)
+
+  const sectionRows = rows.map((option) => {
     if (option.persona !== undefined) {
       return h(PersonaBlock, {
         key: option.name,
@@ -425,6 +524,17 @@ export function SystemMessageCard({ profile, patch, patchBaseline, sections, too
       role: 'developer',
       title: '系统提示词',
       note: '以下各段按实际拼装顺序拼成同一条消息，每段可单独开关；悬停各行可查看当前注入的完整文本。段开关只作用于根会话，附加规则按档位生效，子代理跟随所属根会话的档位。',
+      // 没有配套段时开关没有意义,不占卡头。
+      headExtra: autoCount === 0
+        ? undefined
+        : h(AutoSectionsSwitch, {
+            count: autoCount,
+            shown: showAuto,
+            onChange: (next: boolean) => {
+              setShowAuto(next)
+              writePref(AUTO_PREF, next)
+            },
+          }),
     },
     ...sectionRows,
     h(SectionHeading, {

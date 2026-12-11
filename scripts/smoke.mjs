@@ -352,6 +352,28 @@ check('提示不再出现段计数与条件段说明', !systemNote.includes('当
 check('footer 的全局/档位说明已并入提示', systemNote.includes('只作用于根会话') && systemNote.includes('附加规则'))
 check('system 卡提示悬停可看注入全文', systemNote.includes('悬停各行可查看当前注入的完整文本'))
 
+console.log('\n[panel] 卡片折叠')
+const storedPrefs = () => JSON.parse(win.localStorage.getItem('dsh-session-context-config:panel-prefs') ?? '{}')
+const allCards = () => [...panel.querySelectorAll('.cp-msgCard')]
+const cardToggle = (card) => card?.querySelector('button.cp-msgToggle')
+check('六张消息/配置卡的卡头都带折叠箭头按钮', allCards().length === 6
+  && allCards().every((card) => cardToggle(card)?.getAttribute('aria-expanded') === 'true'), String(allCards().length))
+check('折叠按钮用 aria-controls 指向本卡正文', allCards().every((card) => {
+  const id = cardToggle(card)?.getAttribute('aria-controls')
+  return typeof id === 'string' && id.length > 0 && [...card.querySelectorAll('.cp-msgBody')].some((body) => body.id === id)
+}))
+check('默认全部展开（data-open=1，正文可见）', allCards().every((card) => card.getAttribute('data-open') === '1'
+  && card.querySelector('.cp-msgBody')?.hidden === false))
+await click(systemCard?.querySelector('.cp-msgNote'))
+check('点卡头（说明文字）即收起：只留卡头、正文隐藏', systemCard?.getAttribute('data-open') === '0'
+  && cardToggle(systemCard)?.getAttribute('aria-expanded') === 'false'
+  && systemCard?.querySelector('.cp-msgBody')?.hidden === true)
+check('收起状态记进本地显示偏好（不写档位）', storedPrefs()['card:系统提示词'] === false, JSON.stringify(storedPrefs()))
+await click(cardToggle(systemCard))
+check('再点箭头展开并同步偏好', systemCard?.getAttribute('data-open') === '1'
+  && systemCard?.querySelector('.cp-msgBody')?.hidden === false
+  && storedPrefs()['card:系统提示词'] === true, JSON.stringify(storedPrefs()))
+
 const segmentRows = () => [...(systemCard?.querySelectorAll('.cp-segment') ?? [])]
 const rowByText = (text) => segmentRows().find((row) => row.querySelector('.cp-segmentLabel')?.textContent?.includes(text))
 const rowByChip = (name) => segmentRows().find((row) => row.querySelector('.cp-codeChip')?.textContent === name)
@@ -409,8 +431,38 @@ check(
   browserDetail?.textContent?.includes('stagehand_*') === false,
   browserDetail?.textContent ?? '(无明细)',
 )
-const expectedOrder = [
-  'harness:identity',
+/* 自动注入的条目(配套段)用卡头的轨道开关收起:只影响列表显示,不写档位。 */
+const autoSwitch = () => systemCard?.querySelector('.cp-msgHeadExtra input[role="switch"]')
+const autoMeta = () => systemCard?.querySelector('.cp-msgSwitchMeta')?.textContent ?? ''
+const autoTaggedRows = () => segmentRows().filter((row) => [...row.querySelectorAll('.cp-tag')].some((tag) => tag.textContent === '自动'))
+const autoCount = autoTaggedRows().length
+check('系统提示词卡头有「显示自动注入的条目」开关（轨道开关，默认显示）',
+  autoSwitch() !== null
+    && autoSwitch()?.checked === true
+    && autoSwitch()?.getAttribute('aria-checked') === 'true'
+    && autoSwitch()?.classList.contains('cp-switchInput'),
+  String(autoSwitch()?.checked))
+check('开关旁写明自动注入条目数量与「跟随工具状态」',
+  autoCount > 0 && autoMeta() === `共 ${autoCount} 项 · 跟随工具状态`, autoMeta())
+const footBeforeHide = panel.querySelector('.cp-footNote')?.textContent
+await click(systemCard?.querySelector('.cp-msgSwitchLabel'))
+check('关掉后自动注入条目整体从列表消失，普通段照常在',
+  autoTaggedRows().length === 0 && rowByChip('tool:read') === undefined && rowByChip('harness:identity') !== undefined,
+  String(autoTaggedRows().length))
+check('关掉后开关写「已隐藏 N 项」，不上报注入状态',
+  autoMeta() === `已隐藏 ${autoCount} 项`, autoMeta())
+check('显隐只是显示偏好：草稿状态不变（不是档位开关）',
+  panel.querySelector('.cp-footNote')?.textContent === footBeforeHide
+    && storedPrefs()['sections:auto'] === false, String(storedPrefs()['sections:auto']))
+await click(systemCard?.querySelector('.cp-msgSwitchLabel'))
+check('再打开恢复自动注入条目并记住偏好',
+  autoTaggedRows().length === autoCount
+    && rowByChip('tool:read') !== undefined
+    && autoMeta() === `共 ${autoCount} 项 · 跟随工具状态`
+    && storedPrefs()['sections:auto'] === true,
+  autoMeta())
+
+const expectedOrder = [  'harness:identity',
   'deployment:persona-prefix',
   'subagent-roles:catalog',
   'plan:policy',
@@ -550,6 +602,24 @@ const groupHint = panel.querySelector('.cp-groupHead .cp-hintIcon')
 check('组头有说明标记并带四态总说明', groupHint !== null && (groupHint?.getAttribute('title') ?? '').includes('默认'), groupHint?.getAttribute('title') ?? '')
 check('组标题不再有「摘要」入口与摘要输入', !panel.textContent.includes('目录摘要') && panel.querySelectorAll('.cp-groupHead .cp-link').length === 0)
 check('工具目录非空时不显示空目录告警', ![...panel.querySelectorAll('.cp-cardTitle')].some((el) => el.textContent === '工具目录'))
+
+console.log('\n[panel] 工具组卡片折叠')
+const groupCardOf = (title) => [...panel.querySelectorAll('.cp-groupCard')].find((card) => card.querySelector('.cp-groupName')?.textContent === title)
+const filesCard = () => groupCardOf('文件')
+check('工具组卡片同样走折叠卡头（默认展开 + 折叠按钮）', filesCard()?.getAttribute('data-open') === '1'
+  && filesCard()?.querySelector('button.cp-msgToggle')?.getAttribute('aria-expanded') === 'true')
+check('组状态分段留在卡头里（右侧控件区）', filesCard()?.querySelector('.cp-groupHeadActions [role="tablist"]') !== null)
+await click([...(filesCard()?.querySelectorAll('.cp-groupHeadActions [role="tab"]') ?? [])].find((tab) => tab.getAttribute('aria-selected') === 'true'))
+check('点组状态控件不会连带折叠卡头', filesCard()?.getAttribute('data-open') === '1')
+await click(filesCard()?.querySelector('.cp-groupName'))
+check('点组卡头收起：只留卡头、组内工具行隐藏', filesCard()?.getAttribute('data-open') === '0'
+  && filesCard()?.querySelector('.cp-groupBody')?.hidden === true
+  && filesCard()?.querySelector('.cp-groupBody .cp-tool') !== null
+  && storedPrefs()['group:files'] === false, JSON.stringify(storedPrefs()))
+await click(filesCard()?.querySelector('.cp-groupName'))
+check('再点组卡头展开并同步偏好', filesCard()?.getAttribute('data-open') === '1'
+  && filesCard()?.querySelector('.cp-groupBody')?.hidden === false
+  && storedPrefs()['group:files'] === true, JSON.stringify(storedPrefs()))
 const mcpCard = [...panel.querySelectorAll('.cp-card')].find((card) => card.querySelector('.cp-groupName')?.textContent === 'MCP')
 const mcpRowNames = [...(mcpCard?.querySelectorAll('.cp-tool') ?? [])].map((row) => row.querySelector('.cp-nm')?.textContent)
 check(
