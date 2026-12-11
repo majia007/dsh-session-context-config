@@ -71,6 +71,7 @@
     "prepare": "node build/build.mjs",
     "typecheck": "tsc --noEmit",
     "gen-known-tools": "node scripts/gen-known-tools.mjs",
+    "scan-sections": "node scripts/scan-sections.mjs",
     "test": "node --test --test-force-exit --test-reporter=./scripts/test-reporter-quiet.mjs \"tests/**/*.test.mjs\"",
     "test:verbose": "node --test --test-force-exit \"tests/**/*.test.mjs\"",
     "smoke": "node scripts/smoke.mjs"
