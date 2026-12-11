@@ -1190,3 +1190,38 @@
   width: calc(100% - 16px);
   margin: 4px 8px 8px;
 }
+
+/* 配套段的「因 tool 注入」明细:默认折叠,展开后逐工具列终态。 */
+.sectionDetail {
+  margin: 2px 0 6px 22px;
+  color: var(--dsw-alias-label-caption, var(--dsw-alias-label-secondary));
+  font-size: var(--cp-fs-11, 11px);
+}
+
+.sectionDetailSummary {
+  cursor: pointer;
+  line-height: calc(18px + var(--cp-font-boost, 0px));
+  list-style-position: inside;
+}
+
+.sectionDetailRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 0 1px 4px;
+  line-height: calc(18px + var(--cp-font-boost, 0px));
+}
+
+.sectionDetailName {
+  font-family: var(--dsw-font-mono, ui-monospace, monospace);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.sectionDetailNote {
+  color: var(--dsw-alias-label-caption, var(--dsw-alias-label-secondary));
+}
+
+/* 段行里的风险提示(如隐藏了 exit_plan_mode 时的退出方式说明)。 */
+.segmentWarn {
+  color: var(--dsw-alias-state-warning-primary, var(--dsw-alias-label-secondary));
+}

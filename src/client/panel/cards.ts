@@ -2,8 +2,10 @@
 import { createElement as h, Fragment, useState, type ReactElement, type ReactNode } from 'react'
 import { BASELINE_SECTIONS, BASELINE_SECTION_NAME, BASELINE_TEXT } from '../../baseline.ts'
 import { estimateTokens } from '../../tokens.ts'
-import { formatTokens, OFF } from '../state/resolve.ts'
-import type { AskToolStatus, ChannelPreview, ObservedChannel, Profile, PromptContextState, Snapshot } from '../contract/types.ts'
+import { COMPANION_SECTION_MEMBERS, expandCompanionMembers, isCompanionSectionName } from '../../tool-guides.ts'
+import { formatTokens, OFF, effective } from '../state/resolve.ts'
+import type { AskToolStatus, CatalogTool, ChannelPreview, ObservedChannel, Profile, PromptContextState, Snapshot } from '../contract/types.ts'
+import { stateTag } from './group-cards.ts'
 import { DEFAULT_BASELINE } from './draft.ts'
 import {
   CONTEXT_SWITCHES,
@@ -172,26 +174,33 @@ function baselineRows(profile: Profile, patchBaseline: (key: string, value: bool
  * 下标(宿主已按 order 排好);当前没出现的已知段按静态 order 插到对应位置。
  * 人设两个固定槽位始终出现(prefix order 0 / suffix 10200),即使当前文本为空。
  */
-function orderedSections(sections: SectionEntry[], disabled: Set<string>): SectionOption[] {
+function orderedSections(sections: SectionEntry[], disabled: Set<string>, serverNames: Set<string>): SectionOption[] {
   const index = new Map(sections.map((section, position) => [section.name, position]))
   const options = new Map<string, SectionOption>()
-  // 配套段强绑定其来源的启用状态,由 Host hiddenCompanionSection 自动隐藏/显示,
-  // 面板不列、不单独配置:tool:* 看工具/组终态,mcp:<server> 看该 server 的终态。
-  const isCompanionSection = (name: string): boolean => name.startsWith('tool:') || name.startsWith('mcp:')
-  // 静态目录只用来补已知段的文案/顺序:当前既不出现、也没被关掉的段不展示,
-  // 免得条件段(计划/团队)和未安装工具把列表塞满"当前未出现"。
+  // 配套段:tool:* / mcp:<server> / 成员表里的段按名字,裸 server 名段(linear / notion /
+  // tencent-docs)按宿主 server 名单认出来——与 Host 同一套判据。
+  const isCompanionSection = (name: string): boolean => isCompanionSectionName(name) || serverNames.has(name)
+  // 已知段一律列出(与上下文卡同口径),不按「当前是否出现」隐藏:条件段在条件未触发、
+  // 或提供它的插件没装载时也占一行,meta 标「当前未出现」。隐藏的代价是用户不知道这个
+  // 开关存在——实测团队协作段在团队模式关闭时整行消失,被当成「根本没有这个配置」。
+  // 配套段同样列,但渲染成只读行 + 绑定明细:它们是否注入由绑定工具的终态决定,
+  // 列出来用户才知道该去工具表里关哪一项。
   for (const option of SECTION_OPTIONS) {
-    if (BASELINE_NAMES.has(option.name) || isCompanionSection(option.name)) continue
-    const always = option.persona !== undefined
-    if (!always && !index.has(option.name) && !disabled.has(option.name)) continue
+    if (BASELINE_NAMES.has(option.name)) continue
     options.set(option.name, option)
   }
   for (const section of sections) {
-    if (BASELINE_NAMES.has(section.name) || isCompanionSection(section.name) || options.has(section.name)) continue
-    options.set(section.name, inferSectionOption(section.name))
+    if (BASELINE_NAMES.has(section.name) || options.has(section.name)) continue
+    const inferred = inferSectionOption(section.name)
+    if (serverNames.has(section.name)) {
+      options.set(section.name, { ...inferred, label: `${section.name} 服务器指令`, desc: 'MCP 服务器指令；随该 server 的终态自动注入或移除，不单独配置。', companion: true })
+      continue
+    }
+    // Host 的 companion 标记是权威:新出现的配套段即使没有静态目录项也要按只读行渲染。
+    options.set(section.name, section.companion === true ? { ...inferred, companion: true } : inferred)
   }
   for (const name of disabled) {
-    if (BASELINE_NAMES.has(name) || isCompanionSection(name) || options.has(name)) continue
+    if (BASELINE_NAMES.has(name) || options.has(name) || isCompanionSection(name)) continue
     options.set(name, inferSectionOption(name))
   }
   const present = [...options.values()]
@@ -283,11 +292,34 @@ function PersonaBlock({ option, profile, patch, tokens, current }: {
   )
 }
 
-export function SystemMessageCard({ profile, patch, patchBaseline, sections }: {
+/**
+ * 配套段绑定的工具名:成员表 > `tool:<name>` > `mcp:<server>` > 裸 server 名段。
+ *
+ * 与 Host `hiddenCompanionSection` 同一套绑定关系(成员表共用 `tool-guides.ts`),
+ * 面板据此现算「本段会不会注入」与逐工具的终态;`mcp:` 与裸 server 名的成员
+ * 只能从工具目录反查。
+ */
+function companionMembers(name: string, tools: CatalogTool[]): string[] {
+  const members = COMPANION_SECTION_MEMBERS[name]
+  // 前缀成员(stagehand_*)按工具目录展开:否则明细里列的是模式本身、终态永远是「不在目录」。
+  if (members !== undefined) return expandCompanionMembers(members, tools.map((tool) => tool.name))
+  if (name.startsWith('tool:')) return [name.slice(5)]
+  if (name.startsWith('mcp:')) {
+    const server = name.slice(4).replace(/:tools$/, '')
+    return tools.filter((tool) => tool.server === server).map((tool) => tool.name)
+  }
+  // 裸 server 名段(内置连接器 linear / notion / tencent-docs 这么注册)。
+  return tools.filter((tool) => tool.server === name).map((tool) => tool.name)
+}
+
+export function SystemMessageCard({ profile, patch, patchBaseline, sections, tools, mcpServers }: {
   profile: Profile
   patch: Patch
   patchBaseline(key: string, value: boolean | string): void
   sections: SectionEntry[]
+  tools?: CatalogTool[]
+  /** 宿主已配置/已注册的 MCP server 名;旧快照缺省时退回按工具目录的 server 字段推断。 */
+  mcpServers?: string[]
 }): ReactElement {
   const disabled = new Set(
     Object.entries(profile.sections ?? {})
@@ -296,8 +328,18 @@ export function SystemMessageCard({ profile, patch, patchBaseline, sections }: {
   )
   const chars = new Map(sections.map((section) => [section.name, section.chars]))
   const texts = new Map(sections.map((section) => [section.name, section.text ?? '']))
+  const toolByName = new Map((tools ?? []).map((tool) => [tool.name, tool]))
+  // 裸 server 名段(内置连接器)靠宿主 server 名单认出来,与 Host 同一判据;旧快照没有
+  // 该字段时退回按工具目录的 server 字段推断(按需加载时可能不全,只作兜底)。
+  const serverNames = new Set([
+    ...(mcpServers ?? []),
+    ...(tools ?? []).map((tool) => tool.server).filter((name): name is string => name !== null && name !== undefined),
+  ])
+  // 计划模式的退出工具被隐藏时提示:否则用户进了计划模式会发现模型卡在里面出不来
+  // (退出工具不可见,只剩用户手动 /plan off)。
+  const exitPlanHidden = effective(profile, { name: 'exit_plan_mode', group: 'workflow', server: null }) === OFF
 
-  const sectionRows = orderedSections(sections, disabled).map((option) => {
+  const sectionRows = orderedSections(sections, disabled, serverNames).map((option) => {
     if (option.persona !== undefined) {
       return h(PersonaBlock, {
         key: option.name,
@@ -311,6 +353,44 @@ export function SystemMessageCard({ profile, patch, patchBaseline, sections }: {
     const on = !disabled.has(option.name)
     const count = chars.get(option.name)
     const text = texts.get(option.name)
+    // 配套段:只读行 + 可折叠的「因 tool 注入」明细。是否注入由绑定工具的终态决定
+    // (Host 的 hiddenCompanionSection 同一份规则),这里按草稿现算,改工具设置即时反映。
+    if (option.companion === true) {
+      const members = companionMembers(option.name, tools ?? [])
+      const states = members.map((name) => ({ name, state: toolByName.get(name) === undefined ? null : effective(profile, toolByName.get(name)!) }))
+      const injected = states.some((entry) => entry.state !== null && entry.state !== OFF)
+      return h(
+        Fragment,
+        { key: option.name },
+        h(SegmentRow, {
+          checked: injected,
+          // 只读:勾选态表达「本段当前会不会被注入」,改它没有意义,要改就改绑定的工具。
+          onChange: () => {},
+          disabled: true,
+          title: h('span', { className: styles.segmentLabel }, option.label, h(Tags, { names: [option.name], tags: ['自动'] })),
+          desc: option.desc,
+          meta: count !== undefined && count > 0 ? `约 ${formatTokens(tokensOf(text, count))} token` : '当前未出现',
+          // 配套段不看 profile.sections(Host 同样忽略):只报正文,不说「已关闭」。
+          tooltip: text && text.length > 0 ? text : '当前未出现（条件段或空文本）。',
+        }),
+        h(
+          'details',
+          { className: styles.sectionDetail },
+          h('summary', { className: styles.sectionDetailSummary }, `因 tool 注入 · ${injected ? '会注入' : '不注入'}`),
+          states.length === 0
+            ? h('div', { className: styles.sectionDetailRow }, '未识别到绑定工具：该段由插件自身状态控制。')
+            : states.map((entry) => h(
+              'div',
+              { className: styles.sectionDetailRow, key: entry.name },
+              h('span', { className: styles.sectionDetailName }, entry.name),
+              entry.state === null
+                ? h('span', { className: styles.sectionDetailNote }, '不在当前工具目录')
+                : stateTag(entry.state, entry.state),
+            )),
+          h('div', { className: styles.sectionDetailRow }, '全关闭即移除本段；延迟不算关闭。'),
+        ),
+      )
+    }
     // 关掉的段不一定还在当前装配里(条件未触发、提供它的插件/预设没装载)。这时
     // 仍列出来是为了让用户能重新开启,但必须标清「当前未出现」,否则会被误读成
     // 「这个档位比别的档位多了一个配置」。
@@ -323,7 +403,10 @@ export function SystemMessageCard({ profile, patch, patchBaseline, sections }: {
         else target.sections[option.name] = false
       }),
       title: h('span', { className: styles.segmentLabel }, option.label, h(Tags, { names: [option.name] })),
-      desc: option.desc,
+      // 计划模式两段额外提示退出方式:exit_plan_mode 被隐藏后,模型进了计划模式出不来。
+      desc: exitPlanHidden && option.name.startsWith('plan:')
+        ? h(Fragment, null, option.desc, h('span', { className: styles.segmentWarn }, ' 本档位隐藏了 exit_plan_mode，进入计划模式后只能用 /plan off 退出。'))
+        : option.desc,
       // 关掉的段也可能仍在目录里(另一个档位开着它);有正文就照常报体量,
       // 完全拿不到正文时才写「当前未出现」——关闭本身由复选框表达。
       meta: count === undefined || count === 0 ? '当前未出现' : `约 ${formatTokens(tokensOf(text, count))} token`,
@@ -354,8 +437,9 @@ export function SystemMessageCard({ profile, patch, patchBaseline, sections }: {
 
 /**
  * 上下文行 = 已知元数据表 + 装配结果里动态发现的名字。
- * 动态项只展示「有正文」或「已被关掉」的:前者是确实会注入的,后者要留行才能重新打开;
- * 空文本的条件上下文不占行,避免列表塞满「当前未出现」。排序仍按已知 order。
+ * **已知项与动态项都全量列出**:配置是黑名单(只记关掉的),多列一项没有副作用,少列一项
+ * 就会漏配——空文本的条件上下文同样占一行,标「当前未出现」。排序按已知 order,
+ * 动态项排在已知项之后。
  */
 function orderedContexts(contexts: PromptContextState[], profile: Profile): ContextOption[] {
   const index = new Map(contexts.map((entry, position) => [entry.name, position]))
@@ -363,7 +447,6 @@ function orderedContexts(contexts: PromptContextState[], profile: Profile): Cont
   const rows: ContextOption[] = CONTEXT_SWITCHES.map((option) => ({ ...option, contexts: [...option.contexts] }))
   for (const entry of contexts) {
     if (covered.has(entry.name)) continue
-    if (entry.chars === 0 && profile.contexts?.[entry.name] !== false) continue
     rows.push(inferContextOption(entry.name))
     covered.add(entry.name)
   }

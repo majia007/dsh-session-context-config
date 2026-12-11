@@ -86,11 +86,14 @@ export interface LiveSession {
  *  直接复用 Host 侧的类型,避免两边字段漂移时无人报错。 */
 export type BaselineState = BaselineFlags
 
-/** system 段目录项:正文用于面板 title(与请求里的文本同源),chars 用于体量标签。 */
+/** system 段目录项:正文用于面板 title(与请求里的文本同源),chars 用于体量标签。
+ *  `companion` = 配套段(tool:* / mcp:<server> / team:policy):不可单独配置,是否注入由
+ *  绑定工具的终态决定,面板只读展示。 */
 export interface PromptSectionState {
   name: string
   chars: number
   text?: string
+  companion?: boolean
 }
 
 /** 运行时上下文目录项:被关掉的影子与条件上下文会是空 text,面板据此显示状态。 */
@@ -140,6 +143,12 @@ export interface Snapshot {
   channelsByProfile?: Record<string, Record<string, ChannelPreview>>
   /** 按档位分组的 user 消息注入来源(含第三方插件);面板只取当前档位。 */
   observedChannelsByProfile?: Record<string, ObservedChannel[]>
+  /** 宿主已配置/已注册的 MCP server 名;面板据此把裸 server 名段认成只读配套段。旧宿主可能不返回。 */
+  mcpServers?: string[]
+  /** 未登记的配套段:注册包也提供工具、但段名不在成员表/豁免表里。旧宿主可能不返回。 */
+  unboundSections?: Array<{ section: string; pkg: string }>
+  /** 段来源拦截的自报告;`patched` 为 false 时未登记清单不可信(一个都发现不了)。旧宿主可能不返回。 */
+  sectionSources?: { patched: boolean; captured: number }
   /** ask_user_question 改写的可用性:官方参数结构与基线一致才可配置;旧宿主可能不返回。 */
   askUser?: AskToolStatus
   live: LiveSession[]

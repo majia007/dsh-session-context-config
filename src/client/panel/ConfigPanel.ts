@@ -429,6 +429,9 @@ export function ConfigPanel(props: { closePanel?: () => void }): ReactElement {
   const catalogDiagnostic = tools.length === 0 ? firstDiagnostic(snapshot.diagnostics) : null
   // 注册失败不能只藏在诊断数组里:工具目录非空时也要在页顶挂出来。
   const fatalNotes = fatalDiagnostics(snapshot.diagnostics)
+  const unboundSections = snapshot.unboundSections ?? []
+  // 拦截没装上时「没有未登记项」不可信:必须单独提示,否则面板的安静会被读成「没有漏项」。
+  const sectionCaptureBroken = snapshot.sectionSources !== undefined && snapshot.sectionSources.patched === false
 
   const perMode = snapshot.presets.map((preset) => ({
     id: preset.id,
@@ -537,6 +540,27 @@ export function ConfigPanel(props: { closePanel?: () => void }): ReactElement {
               { className: styles.diagList },
               ...fatalNotes.map((note, index) => h('li', { key: index, className: styles.error }, note)),
             ),
+          )
+        : null,
+      unboundSections.length > 0
+        ? h(
+            'section',
+            { className: styles.card, 'data-kind': 'unbound-sections' },
+            h('h2', { className: styles.cardTitle }, '未登记的配套段'),
+            h('p', { className: styles.hint }, '下面这些 system 段由「也注册了工具」的插件提供，但没有登记进配套段成员表。若它们只描述工具用法，工具关闭后正文仍会注入；确认后把段名登记进成员表（COMPANION_SECTION_MEMBERS），模式驱动的段则加进豁免表。'),
+            h(
+              'ul',
+              { className: styles.diagList },
+              ...unboundSections.map((item, index) => h('li', { key: index, className: styles.error }, `${item.section} ← ${item.pkg}`)),
+            ),
+          )
+        : null,
+      sectionCaptureBroken
+        ? h(
+            'section',
+            { className: styles.card, 'data-kind': 'section-capture' },
+            h('h2', { className: styles.cardTitle }, '配套段检测未生效'),
+            h('p', { className: styles.hint }, '没能拦截 systemPrompt.section 的注册，当前发现不了未登记的配套段——上面没有告警不代表没有漏项。重新载入插件后点「重新读取」。'),
           )
         : null,
       h(
@@ -694,7 +718,7 @@ export function ConfigPanel(props: { closePanel?: () => void }): ReactElement {
 
       h(DefaultBehaviorCard, { profile, patch, askUser: snapshot.askUser }),
 
-      h(SystemMessageCard, { profile, patch, patchBaseline, sections: snapshot.sections ?? [] }),
+      h(SystemMessageCard, { profile, patch, patchBaseline, sections: snapshot.sections ?? [], tools: snapshot.tools ?? [], mcpServers: snapshot.mcpServers ?? [] }),
 
       h(SnapshotCard, { profile, patch, contexts: snapshot.contexts ?? [] }),
 

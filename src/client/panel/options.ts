@@ -157,6 +157,8 @@ export interface SectionOption {
   order?: number
   /** 部署人设槽位:渲染成「开关 + 覆盖 + 文本」三件套,而不是普通段开关。 */
   persona?: 'prefix' | 'suffix'
+  /** 配套段:是否注入由绑定工具终态决定,面板渲染成只读行 + 绑定明细,不写 `profile.sections`。 */
+  companion?: boolean
 }
 
 /** 已知系统段目录:label/desc/order 只是呈现层信息,真正的名单由 /api/state 的 sections 动态补齐。
@@ -171,7 +173,7 @@ export const SECTION_OPTIONS: SectionOption[] = [
     order: 0,
     persona: 'prefix',
   },
-  { name: 'subagent-roles:catalog', label: '子代理角色目录', desc: 'explore / reviewer / general 三个角色的用途与限制；来自 dsh-subagent-roles。', group: 'host', order: 300 },
+  { name: 'subagent-roles:catalog', label: '子代理角色目录', desc: 'explore / reviewer / general 三个角色的用途与限制；随 subagent 工具的终态自动注入或移除，不单独配置。', group: 'host', order: 300, companion: true },
   { name: 'context:file-reference', label: '文件引用规则', desc: '@ 路径、相对/绝对路径、目录尾斜杠等读法说明。', group: 'host', order: 900 },
   { name: 'ui:deliverable-file-references', label: '文件展示与链接规则', desc: 'present 的使用时机、图片/文件链接格式、Markdown 路径写法。', group: 'host', order: 9000 },
   { name: 'harness:source', label: 'DSH 源码 checkout 说明', desc: '说明 checkout 路径与当前工作目录是两回事；对应快照路径在快照卡另有开关。', group: 'host', order: 10000 },
@@ -185,22 +187,29 @@ export const SECTION_OPTIONS: SectionOption[] = [
     persona: 'suffix',
   },
 
-  { name: 'tools:ptc-only', label: 'PTC 模式说明', desc: 'PTC 执行器启用时生效。', group: 'conditional', order: 800 },
-  { name: 'tools:sdk', label: '工具 SDK 说明', desc: 'PTC 执行器启用时生效。', group: 'conditional', order: 5000 },
-  { name: 'plan:policy', label: '计划模式规则', desc: '会话处于计划模式时生效。', group: 'conditional', order: 500 },
-  { name: 'team:policy', label: '团队协作规则', desc: '团队插件启用时生效。', group: 'conditional', order: 600 },
-  { name: 'browser-use:stagehand-native', label: '浏览器使用引导', desc: '浏览器使用插件启用时生效。', group: 'conditional', order: 3000 },
-  { name: 'computer-use:cua-driver-native', label: 'Computer Use 引导', desc: 'Computer Use 插件启用时生效。', group: 'conditional', order: 3000 },
-  { name: 'mcp-resource-servers', label: 'MCP 资源服务器', desc: 'MCP 资源服务器清单；出现时生效。', group: 'conditional', order: 3100 },
+  { name: 'tools:ptc-only', label: 'PTC 模式说明', desc: 'PTC 执行器启用时生效；随 run_code 的终态自动注入或移除，不单独配置。', group: 'conditional', order: 800, companion: true },
+  { name: 'tools:sdk', label: '工具 SDK 说明', desc: 'PTC 程序里可用的工具清单；随 run_code 的终态自动注入或移除，不单独配置。', group: 'conditional', order: 5000, companion: true },
+  { name: 'plan:policy', label: '计划模式规则', desc: '会话处于计划模式时生效；关掉后进入计划模式将收不到「只读、不许改文件」的约束。', group: 'conditional', order: 500 },
+  { name: 'plan:status', label: '计划模式状态行', desc: '跟随计划模式：进入/离开时追加一行状态声明，避免模型按旧规则行事。', group: 'conditional', order: 501 },
+  // 配套段:不可单独配置,列出只为让用户看到「模型为什么会收到这段」以及该去关哪一项工具。
+  { name: 'team:policy', label: '团队协作规则', desc: '团队任务板的使用规则；随 team_task_* 工具的终态自动注入或移除，不单独配置。', group: 'conditional', order: 600, companion: true },
+  { name: 'browser-use:stagehand-native', label: '浏览器使用引导', desc: 'stagehand_* 浏览器工具的用法；随这族工具的终态自动注入或移除，不单独配置。', group: 'conditional', order: 3000, companion: true },
+  { name: 'computer-use:cua-driver-native', label: 'Computer Use 引导', desc: 'cua / cua_run_code 的用法；随这族工具的终态自动注入或移除，不单独配置。', group: 'conditional', order: 3000, companion: true },
+  { name: 'mcp-resource-servers', label: 'MCP 资源服务器', desc: 'MCP 资源服务器清单与三个资源工具的用法；随这族工具的终态自动注入或移除，不单独配置。', group: 'conditional', order: 3100, companion: true },
 ]
 
 /** 动态段的兜底元数据:原始 name 至少保证面板能列出来并开关。
- *  `mcp:<server>` / `mcp:<server>:tools` 不在这里:它们跟随对应 MCP server 的状态自动
- *  隐藏/恢复(Host `hiddenCompanionSection`),面板不列、不单独配置,见 cards.ts 的过滤。 */
+ *  配套段(`tool:*`、`mcp:<server>` / `mcp:<server>:tools`)由 Host 的
+ *  `hiddenCompanionSection` 按绑定工具终态自动注入或移除,这里只给呈现元数据
+ *  (名字口径见 `tool-guides.ts` 的 `isCompanionSectionName`,判定在 Host 侧)。 */
 export function inferSectionOption(name: string): SectionOption {
   if (name.startsWith('tool:')) {
     const tool = name.slice(5)
-    return { name, label: `${tool} 工具引导`, desc: '工具使用引导；只影响提示词文本。', group: 'tool' }
+    return { name, label: `${tool} 工具引导`, desc: '工具使用引导；随该工具（或其所属组）的终态自动注入或移除，不单独配置。', group: 'tool', companion: true }
+  }
+  if (name.startsWith('mcp:')) {
+    const server = name.slice(4).replace(/:tools$/, '')
+    return { name, label: `${server} 服务器指令`, desc: 'MCP 服务器指令；随该 server 的终态自动注入或移除，不单独配置。', group: 'tool', companion: true }
   }
   return { name, label: name, desc: '宿主或插件注册的未识别段。', group: 'host' }
 }

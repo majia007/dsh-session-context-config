@@ -115,7 +115,7 @@ const snapshot = {
     { name: 'tool:read', chars: 150, text: 'read 工具引导正文' },
     { name: 'tool:write', chars: 100, text: 'write 工具引导正文' },
     { name: 'tool:subagent', chars: 400, text: 'subagent 工具引导正文' },
-    // MCP 服务器指令段:强绑定对应 server 的启用状态,面板不列、不单独配置。
+    // MCP 服务器指令段:强绑定对应 server 的启用状态,面板列成只读行、不单独配置。
     { name: 'mcp:zcode-media', chars: 82, text: 'MCP 服务器指令正文' },
     { name: 'ui:deliverable-file-references', chars: 900, text: '文件展示与链接规则正文' },
     { name: 'harness:source', chars: 240, text: 'DSH 源码 checkout 说明正文' },
@@ -386,17 +386,46 @@ await click(suffixRow()?.querySelector('.cp-segmentLabel'))
 check('不再区分人设/宿主/工具小区域', systemCard?.querySelector('.cp-groupLabel') === null)
 check('段列表不再包滚动容器', systemCard?.querySelector('.cp-sectionList') === null)
 const orderNames = segmentRows().map((row) => row.querySelector('.cp-codeChip')?.textContent).filter(Boolean)
+const companionNames = ['tool:read', 'tool:write', 'tool:subagent', 'mcp:zcode-media']
+const companionRows = companionNames.map((name) => rowByChip(name))
 check(
-  '工具引导段与 MCP 服务器指令段不出现在可配置列表（强绑定来源状态）',
-  orderNames.every((name) => !name.startsWith('tool:') && !name.startsWith('mcp:')),
-  orderNames.filter((name) => name.startsWith('tool:') || name.startsWith('mcp:')).join('/'),
+  '工具引导段与 MCP 服务器指令段以只读行列出（不可单独配置）',
+  companionRows.every((row) => row !== undefined && row.querySelector('input[type="checkbox"]')?.disabled === true),
+  companionRows.map((row) => row?.textContent ?? '(缺行)').join('|'),
+)
+const readDetail = rowByChip('tool:read')?.nextElementSibling
+check(
+  '配套段行带可折叠的「因 tool 注入」明细（默认收起）',
+  readDetail?.tagName === 'DETAILS'
+    && readDetail.querySelector('summary')?.textContent?.includes('因 tool 注入') === true
+    && readDetail.getAttribute('open') === null,
+  readDetail?.tagName ?? '(无明细)',
+)
+// 前缀成员(stagehand_*)必须按工具目录展开:夹具里没有该族工具,明细里就不能出现模式本身
+// (不展开会把它当成一个不在目录的工具,整行误报成「不注入」)。
+const browserDetail = rowByChip('browser-use:stagehand-native')?.nextElementSibling
+check(
+  '前缀成员不原样显示模式名（按工具目录展开）',
+  browserDetail?.textContent?.includes('stagehand_*') === false,
+  browserDetail?.textContent ?? '(无明细)',
 )
 const expectedOrder = [
   'harness:identity',
   'deployment:persona-prefix',
   'subagent-roles:catalog',
   'plan:policy',
+  'plan:status',
+  'team:policy',
+  'tools:ptc-only',
   'context:file-reference',
+  'tool:read',
+  'tool:write',
+  'tool:subagent',
+  'mcp:zcode-media',
+  'browser-use:stagehand-native',
+  'computer-use:cua-driver-native',
+  'mcp-resource-servers',
+  'tools:sdk',
   'ui:deliverable-file-references',
   'harness:source',
   'app:web-surface',
@@ -412,6 +441,15 @@ const expectedOrder = [
 check('顺序=实际装配顺序（identity 最前、人设后缀收尾、附加规则最后）', orderNames.join('>') === expectedOrder.join('>'), orderNames.join('>'))
 const planRow = segmentRows().find((row) => row.textContent?.includes('plan:policy'))
 check('已关闭且当前装配里没有的段标「当前未出现」', planRow?.textContent?.includes('当前未出现') === true && planRow?.textContent?.includes('已关闭') === false, planRow?.textContent ?? '')
+// 配套段即使当前没出现也要占一行(只读):缺行会让人以为根本没有这个配置。
+const ptcRow = segmentRows().find((row) => row.textContent?.includes('tools:ptc-only'))
+check(
+  '未出现的配套段仍占一行（只读 + 当前未出现）',
+  ptcRow !== undefined
+    && ptcRow.querySelector('input[type="checkbox"]')?.disabled === true
+    && ptcRow.querySelector('.cp-segmentMeta')?.textContent === '当前未出现',
+  ptcRow?.textContent ?? '(缺行)',
+)
 const baselineHeading = [...systemCard.querySelectorAll('.cp-sectionTitle')].find((el) => el.textContent.includes('额外注入'))
 check('附加规则上方有「额外注入」小标题与说明', baselineHeading?.nextElementSibling?.textContent?.includes('不属于 DSH 自带') === true)
 check('每个段行都是 checkbox 前置 + 说明', segmentRows().every((row) => row.firstElementChild?.matches('input[type="checkbox"]') === true && row.querySelector('.cp-segmentDesc') !== null))
