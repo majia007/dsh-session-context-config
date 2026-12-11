@@ -74,7 +74,7 @@ const SELF_FILE = (() => {
 })()
 
 /** 本插件包名:源码扫描要把自己排除(本插件当然会在自己的产物里提到这些工具名)。 */
-const SELF_PACKAGE = (() => {
+export const SELF_PACKAGE = (() => {
   try {
     let dir = dirname(SELF_FILE)
     for (let depth = 0; depth < 4; depth += 1) {
@@ -148,6 +148,13 @@ export interface SourceIndex {
   resolveMany(tools: readonly ToolTarget[]): Promise<void>
   /** 诊断计数(快照随 /api/state 返回,验收时看它)。 */
   report(): SourceReport
+  /**
+   * 当前调用栈里的调用方包名(栈解析与本模块同一套:跳过自身帧与 cordis/tools 代理帧)。
+   * 给别的「注册拦截」复用,避免第二份栈解析逻辑漂移;拿不到返回 undefined。
+   */
+  callerPackage(): string | undefined
+  /** 已捕获到「注册过工具」的包集合(段来源据此判断「这个包是不是工具提供方」)。 */
+  toolPackages(): Set<string>
   /** 撤销注册拦截并清空缓存。 */
   dispose(): void
 }
@@ -175,7 +182,22 @@ export function createSourceIndex(ctx: HostContext, note: (source: string, error
 
   const uninstall = installRecorder()
 
-  return { resolve, resolveMany, report, dispose }
+  return { resolve, resolveMany, report, callerPackage, toolPackages, dispose }
+
+  /** 当前调用栈的调用方包名:给 `host/section-sources.ts` 复用同一套栈解析。 */
+  function callerPackage(): string | undefined {
+    const file = callerFile()
+    return file ? packageOfFile(file)?.pkg : undefined
+  }
+
+  /** 已捕获的「工具提供方」包集合;段来源用它判断「这个包是不是也管工具」。 */
+  function toolPackages(): Set<string> {
+    const packages = new Set<string>()
+    for (const registration of registrations.values()) {
+      if (registration.packageName) packages.add(registration.packageName)
+    }
+    return packages
+  }
 
   /** 装上注册拦截;返回撤销函数(宿主没有 tools 服务时为空)。 */
   function installRecorder(): () => void {

@@ -6,7 +6,7 @@
  * 完整 schema 由 tool_search 以工具结果的形式追加进历史。
  */
 import { DEFER, FORCE, GROUPS, OFF, ON, type ContextProfile } from './constants.ts'
-import { TOOL_GUIDE_GROUPS, TOOL_GUIDE_MEMBERS } from '../tool-guides.ts'
+import { COMPANION_SECTION_MEMBERS, TOOL_GUIDE_GROUPS, TOOL_GUIDE_MEMBERS } from '../tool-guides.ts'
 import { estimateTokens } from '../tokens.ts'
 
 /** 工具定义的最小面(占位与骨架只需要这三个字段)。 */
@@ -79,20 +79,67 @@ export function mcpSectionServer(sectionName: string): string | null {
 }
 
 /**
- * 配套段是否应随其来源(工具 / MCP server)自动隐藏。
+ * 配套段是否应随其来源(工具 / MCP server / 工具族)自动隐藏。
  *
  * - `tool:*` 引导段:见 `hiddenToolGuide`;
  * - `mcp:<server>` / `mcp:<server>:tools` 服务器指令:跟随该 server 在档位里的终态,
  *   server 隐藏则不注入;server 延迟仍注入——延迟只改工具的加载方式,指令是使用说明,
- *   与 `tool:*` 的 defer 处理一致。
+ *   与 `tool:*` 的 defer 处理一致;
+ * - **裸 server 名段**(`linear` / `notion` / `tencent-docs` 这类内置连接器):宿主按
+ *   server 名注册段、不带 `mcp:` 前缀,只能拿宿主的 server 名单比对(见 `serverNames`;
+ *   名单里没有这个段名 = 认不出 server,不裁);
+ * - `COMPANION_SECTION_MEMBERS` 里的段(如 `team:policy`):段名不带工具名,按成员工具
+ *   的终态判定,成员全隐藏才隐藏(理由见 `tool-guides.ts` 的表注释)。
  *
- * 两者都不进 `profile.sections`,面板不列、不单独配置。
+ * `context` 只在前缀成员需要真实工具名、裸 server 名需要宿主 server 名单时才由调用方
+ * 传入;拿不到时按「不裁」处理——宁可多注入一段,也不要在信息不全时误删。
+ *
+ * 这些段都不进 `profile.sections`,面板列成只读行、不单独配置。
  */
-export function hiddenCompanionSection(profile: ContextProfile | null | undefined, sectionName: string): boolean {
+export function hiddenCompanionSection(
+  profile: ContextProfile | null | undefined,
+  sectionName: string,
+  context?: CompanionContext,
+): boolean {
   if (!profile) return false
   const server = mcpSectionServer(sectionName)
   if (server !== null) return effectiveServerState(profile, server) === OFF
+  // 裸 server 名:段名本身就是一个 MCP server 名(内置连接器这么注册)。
+  if (context?.serverNames?.has(sectionName) === true) return effectiveServerState(profile, sectionName) === OFF
+  const members = COMPANION_SECTION_MEMBERS[sectionName]
+  if (members) return hiddenByMembers(profile, members, context?.toolNames)
   return hiddenToolGuide(profile, sectionName)
+}
+
+/** 判定配套段时可能需要的真实工具面(前缀成员与裸 server 名都要)。 */
+export interface CompanionContext {
+  /** 当前 agent **可见**的工具名;前缀成员(`stagehand_*`)按它展开。`undefined` = 宿主查询面不可用(此时保守不裁)。 */
+  toolNames?: Iterable<string>
+  /** 宿主已配置/已注册的 MCP server 名(拿不到宿主名单时退回由工具名反查);裸 server 名段按它识别。 */
+  serverNames?: ReadonlySet<string>
+}
+
+/**
+ * 成员表判定:普通成员按名字、`前缀*` 按可见工具名展开;成员全 `off` 才隐藏。
+ *
+ * 前缀成员靠宿主的**可见**工具名单(被隐藏的工具不进 `schemas()`):名单里一个都没匹配上,
+ * 就是这族工具对当前 agent 整族不可见,按隐藏处理——这类段的正文多为静态常量(stagehand
+ * 引导就是),工具全隐藏后不会自己变空。只有名单拿不到(`toolNames` 为 undefined,宿主查询面
+ * 不可用)才保守不裁。
+ */
+function hiddenByMembers(
+  profile: ContextProfile,
+  members: readonly string[],
+  toolNames: Iterable<string> | undefined,
+): boolean {
+  const names = toolNames === undefined ? undefined : [...toolNames]
+  return members.every((member) => {
+    if (!member.endsWith('*')) return effectiveState(profile, member) === OFF
+    if (names === undefined) return false
+    const prefix = member.slice(0, -1)
+    const matched = names.filter((name) => name.startsWith(prefix))
+    return matched.every((name) => effectiveState(profile, name) === OFF)
+  })
 }
 
 /**

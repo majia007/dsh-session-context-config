@@ -25,14 +25,18 @@ import { createForkInheritance } from './host/fork-inherit.ts'
 import { createInjectedMessages } from './host/injected.ts'
 import { createReadInstructionTracker, pruneInstructionMessages } from './host/instructions.ts'
 import { AUTO_CONTINUE_SOURCE, AUTO_CONTINUE_TEXT, createMaxTokensContinuation } from './host/max-tokens-continue.ts'
+import { mcpServerNames } from './host/mcp-servers.ts'
 import { createProfileRuntime } from './host/profiles.ts'
 import { ROUTES, createRoutes } from './host/routes.ts'
 import { createSessionKit } from './host/sessions.ts'
 import { createSourceIndex } from './host/sources.ts'
+import { createSectionSources } from './host/section-sources.ts'
 import { lastUsedFor, messageOf, recordSession } from './host/state.ts'
 import { createStateStore } from './host/state-store.ts'
 import { createTranslationRuntime } from './host/translations.ts'
-import { hiddenCompanionSection } from './host/tools.ts'
+import { effectiveState, hiddenCompanionSection, serverOf } from './host/tools.ts'
+import { PRESENT_TOOL_NAME, withFormatOnlyFileReferences } from './host/file-references.ts'
+import { hasPrefixMembers, isCompanionSectionName } from './tool-guides.ts'
 import type { AgentContext, AgentLike, HostContext } from './types.ts'
 
 export const name = 'session-context-config'
@@ -61,6 +65,8 @@ export function apply(ctx: HostContext): void {
 
   // 来源拦截必须最先装:本插件装载后注册的工具才能被捕获(见 host/sources.ts)。
   const sources = createSourceIndex(ctx, note)
+  // 段来源:同一套栈解析,用来发现「工具提供方注册了正文段、但没登记成配套段」的漏项。
+  const sectionSources = createSectionSources(ctx, sources, note)
   const store = createStateStore(note)
   const kit = createSessionKit(ctx, note)
   // 已读工作区指令去重:记录模型完整读过的文件与内容摘要(见 host/instructions.ts)。
@@ -81,7 +87,7 @@ export function apply(ctx: HostContext): void {
   const translations = createTranslationRuntime(ctx, note)
   // 自动发现的注入消息清单:通道白名单之外的内容(第三方插件/未来版本)也能在面板里看到。
   const injected = createInjectedMessages()
-  const routes = createRoutes({ ctx, store, kit, profiles, sources, translations, injected, note, diagnostics })
+  const routes = createRoutes({ ctx, store, kit, profiles, sources, sectionSources, translations, injected, note, diagnostics })
 
   store.load()
 
@@ -277,13 +283,13 @@ export function apply(ctx: HostContext): void {
   }
 
   /** 档位只记录关掉的系统段;缺省=包含。受保护段由人设/附加规则开关单独控制。
-   *  `tool:*` 与 `mcp:<server>` 都强绑定其来源状态,**不接受** `sections` 单独控制:
-   *  隐藏逻辑统一由 host/tools.ts 的 hiddenCompanionSection 按工具/组/server 终态推导,
-   *  状态里的残留也忽略。 */
+   *  配套段(`tool:*`、`mcp:<server>`、`team:policy` 这类)都强绑定其来源状态,**不接受**
+   *  `sections` 单独控制:隐藏逻辑统一由 host/tools.ts 的 hiddenCompanionSection 按工具/
+   *  组/server/工具族终态推导,状态里的残留也忽略。 */
   function disabledSections(profile: ReturnType<typeof profileOf>): Set<string> {
     const disabled = new Set<string>()
     for (const [name, enabled] of Object.entries(profile?.sections ?? {})) {
-      if (enabled === false && !PROTECTED_SECTION_NAMES.has(name) && !name.startsWith('tool:') && !name.startsWith('mcp:')) {
+      if (enabled === false && !PROTECTED_SECTION_NAMES.has(name) && !isCompanionSectionName(name)) {
         disabled.add(name)
       }
     }
@@ -483,37 +489,64 @@ export function apply(ctx: HostContext): void {
     const next = args[2] as (() => Promise<{ sections?: Array<{ name?: unknown }>; contexts?: Array<{ name?: unknown }> }>) | undefined
     const result = typeof next === 'function' ? await next() : assembly
     const agent = context?.agent
-    if (!agent) return result
-    if (context?.sccFullSections === true) return result
+    if (!agent || !result) return result
     const profile = profileOf(agent)
+    // `present` 不可用时,交付物段换成只讲链接格式的正文(逐句裁剪宿主原文,理由见
+    // host/file-references.ts)。放在 sccFullSections 早退之前:面板干跑要看到同一份文本。
+    const withFiles = withFormatOnlyFileReferences(result, profile !== null && effectiveState(profile, PRESENT_TOOL_NAME) === OFF)
+    if (context?.sccFullSections === true) return withFiles
     const disabledCtx = disabledContexts(profile)
     const disabledSec = disabledSections(profile)
-    if (!result) return result
     // 来源隐藏时自动连带其配套段:工具/组隐藏 → tool:* 引导段(复合段走别名组),
     // MCP server 隐藏 → 该 server 的指令段(mcp:<server> / mcp:<server>:tools)。
     const hiddenGuides = new Set<string>()
-    if (Array.isArray(result.sections)) {
-      for (const entry of result.sections) {
+    if (Array.isArray(withFiles.sections)) {
+      // 前缀成员(stagehand_*)要可见工具名;裸 server 名段(linear / notion / tencent-docs)
+      // 要宿主 server 名单。只有存在这两类段时才去取,避免每个请求都白跑。
+      const needsPrefix = withFiles.sections.some((entry) => hasPrefixMembers(String(entry?.name ?? '')))
+      const bareNames = withFiles.sections.some((entry) => {
         const name = String(entry?.name ?? '')
-        if (name && hiddenCompanionSection(profile, name)) hiddenGuides.add(name)
+        return name !== '' && !name.includes(':')
+      })
+      // 名单拿不到(undefined)时前缀成员保守不裁;拿得到就按可见名单判(整族不可见也算隐藏)。
+      const toolNames = needsPrefix ? kit.visibleToolNames(agent) : undefined
+      const serverNames = bareNames ? mcpServerNames(ctx, note) : undefined
+      // 没有 mcpManager(旧宿主/测试桩)时退回按工具名反查 server。
+      if (bareNames && serverNames !== undefined && serverNames.size === 0) {
+        for (const name of kit.visibleSchemas(agent).map((schema) => schema.name)) {
+          const server = serverOf(name)
+          if (server !== null) serverNames.add(server)
+        }
+      }
+      const companionContext = toolNames === undefined && serverNames === undefined
+        ? undefined
+        : { toolNames, serverNames }
+      for (const entry of withFiles.sections) {
+        const name = String(entry?.name ?? '')
+        if (name && hiddenCompanionSection(profile, name, companionContext)) hiddenGuides.add(name)
+      }
+      // 裸 server 名段如今是配套段:旧状态里残留的 sections 开关不再生效——面板已把它
+      // 渲染成只读行、没有入口改回去,留着这个键就会出现「只读行说会注入、装配却删掉」。
+      if (serverNames !== undefined) {
+        for (const name of serverNames) disabledSec.delete(name)
       }
     }
-    if (disabledCtx.size === 0 && disabledSec.size === 0 && hiddenGuides.size === 0) return result
+    if (disabledCtx.size === 0 && disabledSec.size === 0 && hiddenGuides.size === 0) return withFiles
     let changed = false
-    let sections = result.sections
-    if ((disabledSec.size > 0 || hiddenGuides.size > 0) && Array.isArray(result.sections)) {
-      sections = result.sections.filter((entry) => {
+    let sections = withFiles.sections
+    if ((disabledSec.size > 0 || hiddenGuides.size > 0) && Array.isArray(withFiles.sections)) {
+      sections = withFiles.sections.filter((entry) => {
         const name = String(entry?.name)
         return !disabledSec.has(name) && !hiddenGuides.has(name)
       })
-      changed = sections.length !== result.sections.length
+      changed = sections.length !== withFiles.sections.length
     }
-    let contexts = result.contexts
-    if (disabledCtx.size > 0 && Array.isArray(result.contexts)) {
-      contexts = result.contexts.filter((entry) => !disabledCtx.has(String(entry?.name)))
-      changed = changed || contexts.length !== result.contexts.length
+    let contexts = withFiles.contexts
+    if (disabledCtx.size > 0 && Array.isArray(withFiles.contexts)) {
+      contexts = withFiles.contexts.filter((entry) => !disabledCtx.has(String(entry?.name)))
+      changed = changed || contexts.length !== withFiles.contexts.length
     }
-    return changed ? { ...result, sections, contexts } : result
+    return changed ? { ...withFiles, sections, contexts } : withFiles
   }) as unknown as (...args: never[]) => unknown, { prepend: true, global: true })
 
   // 插件重载后,已有会话的 restriction 会随旧 ctx 一起撤销,这里补一次。
@@ -550,6 +583,7 @@ export function apply(ctx: HostContext): void {
     environment.dispose()
     baseline.dispose()
     translations.dispose()
+    sectionSources.dispose()
     sources.dispose()
     store.flush()
     profiles.dispose()

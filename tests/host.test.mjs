@@ -11,7 +11,7 @@ import { SESSIONS_LIMIT } from '../src/host/constants.ts'
 import { defaultState, lastUsedFor, normalizeState, recordLastUsed, recordSession, WORKSPACES_LIMIT, workspaceKey } from '../src/host/state.ts'
 import { estimateTokens } from '../src/tokens.ts'
 import { effectiveServerState, effectiveState, firstSentence, groupOf, hiddenCompanionSection, hiddenToolGuide, mcpSectionServer, placehold, serverOf, skeleton, summaryFor, SUMMARY_TOKEN_BUDGET } from '../src/host/tools.ts'
-import { TOOL_GUIDE_GROUPS, TOOL_GUIDE_MEMBERS } from '../src/tool-guides.ts'
+import { TOOL_GUIDE_GROUPS, TOOL_GUIDE_MEMBERS, expandCompanionMembers, hasPrefixMembers, isCompanionSectionName } from '../src/tool-guides.ts'
 import { apply, inject, name } from '../src/index.ts'
 
 /** 只写与默认不同的项：状态表里「开启」不落盘。 */
@@ -45,6 +45,11 @@ test('分组与 server 归属：锚定前缀，不靠子串猜', () => {
   assert.equal(groupOf('load_workspace_dependencies'), 'platform')
   assert.equal(groupOf('plugin_manager'), 'devtools')
   assert.equal(groupOf('cordis_inspect_query'), 'devtools')
+  // PTC 的程序入口按功能归组(执行方式不是功能):run_code 无独立功能、cua_run_code 与 cua
+  // 同属 Computer Use,三者都落 other。
+  assert.equal(groupOf('run_code'), 'other')
+  assert.equal(groupOf('cua_run_code'), 'other')
+  assert.equal(groupOf('cua'), 'other')
   assert.equal(serverOf('mcp__github__create_issue'), 'github')
   assert.equal(serverOf('mcp_connector_list'), 'mcp_connector')
   assert.equal(serverOf('read'), null)
@@ -130,6 +135,84 @@ test('MCP 服务器指令强绑定 server 状态：隐藏时裁段，延迟不�
   assert.equal(hiddenCompanionSection({ ...base, groups: { terminal: 'off' } }, 'tool:pwsh'), true)
   assert.equal(hiddenCompanionSection(base, 'harness:identity'), false)
   assert.equal(hiddenCompanionSection(null, 'mcp:demo'), false)
+})
+
+test('团队协作段强绑定 team 工具：协作组隐藏时裁段，延迟不算隐藏', () => {
+  const base = { groups: {}, servers: {}, tools: {}, sections: {} }
+  const teamTools = ['team_task_create', 'team_task_list', 'team_task_get', 'team_task_update']
+  // 宿主 tool-agent-team 只按「Agent Teams 是否开启」出正文、不看工具可见性(上游测试
+  // 专门钉住这条独立性),所以协作组关掉时必须由本插件裁段,否则模型会照着一段
+  // 描述不存在工具的规则去调 team_task_*。
+  assert.equal(hiddenCompanionSection({ ...base, groups: { delegation: 'off' } }, 'team:policy'), true)
+  // 延迟只改加载方式,规则仍是使用说明:照常注入(与 tool:* / mcp:<server> 同口径)。
+  assert.equal(hiddenCompanionSection({ ...base, groups: { delegation: 'defer' } }, 'team:policy'), false)
+  // 只关掉部分成员时保留。
+  assert.equal(hiddenCompanionSection({ ...base, tools: { team_task_update: 'off' } }, 'team:policy'), false)
+  // 组仍开着、但四个成员被逐个关闭 → 整段隐藏。
+  assert.equal(hiddenCompanionSection({ ...base, tools: Object.fromEntries(teamTools.map((name) => [name, 'off'])) }, 'team:policy'), true)
+  // 工具级 force 能把成员提回:组 OFF 不再无条件裁段(与 effectiveState 一致)。
+  assert.equal(hiddenCompanionSection({ ...base, groups: { delegation: 'off' }, tools: { team_task_create: 'force' } }, 'team:policy'), false)
+})
+
+test('配套段成员表：资源工具 / 子代理角色 / PTC / cua 按终态，前缀成员按真实工具名', () => {
+  const base = { groups: {}, servers: {}, tools: {}, sections: {} }
+  // MCP 资源段:正文点名三个共享资源工具,三个都关才移除。
+  assert.equal(hiddenCompanionSection({ ...base, groups: { mcp: 'off' } }, 'mcp-resource-servers'), true)
+  assert.equal(hiddenCompanionSection({ ...base, tools: { read_mcp_resource: 'off' } }, 'mcp-resource-servers'), false)
+  // 第三方子代理角色目录:跟 subagent 族。
+  assert.equal(hiddenCompanionSection({ ...base, groups: { delegation: 'off' } }, 'subagent-roles:catalog'), true)
+  assert.equal(hiddenCompanionSection({ ...base, tools: { subagent: 'force' }, groups: { delegation: 'off' } }, 'subagent-roles:catalog'), false)
+  // PTC:run_code 是程序入口,按功能归 other 组(PTC 是执行方式不是功能);other 关即移除。
+  assert.equal(hiddenCompanionSection({ ...base, groups: { other: 'off' } }, 'tools:ptc-only'), true)
+  assert.equal(hiddenCompanionSection({ ...base, groups: { other: 'off' } }, 'tools:sdk'), true)
+  assert.equal(hiddenCompanionSection({ ...base, tools: { run_code: 'off' } }, 'tools:ptc-only'), true, '单独关 run_code 也移除')
+  assert.equal(hiddenCompanionSection({ ...base, tools: { run_code: 'defer' } }, 'tools:ptc-only'), false, '延迟不算关闭')
+  // cua 族两个名字都要关才移除(cua 与 cua_run_code 都落 other)。
+  assert.equal(hiddenCompanionSection({ ...base, tools: { cua: 'off', cua_run_code: 'off' } }, 'computer-use:cua-driver-native'), true)
+  assert.equal(hiddenCompanionSection({ ...base, tools: { cua: 'off' } }, 'computer-use:cua-driver-native'), false)
+  // 前缀成员按「可见工具名」判定:拿不到名单(宿主查询面不可用)时保守不裁;拿了名单就按
+  // 匹配到的工具判——一个都没匹配上 = 这族工具对当前 agent 整族不可见(被隐藏的工具不进
+  // 可见名单),而正文是静态常量、不会自己变空,必须移除。
+  assert.equal(hiddenCompanionSection({ ...base, groups: { other: 'off' } }, 'browser-use:stagehand-native'), false, '没有工具名单时不裁')
+  assert.equal(hiddenCompanionSection({ ...base, groups: { other: 'off' } }, 'browser-use:stagehand-native', { toolNames: ['stagehand_click'] }), true)
+  assert.equal(hiddenCompanionSection({ ...base, groups: { other: 'off' } }, 'browser-use:stagehand-native', { toolNames: ['read'] }), true, '可见名单里没有该族工具 = 整族不可见,同样移除')
+  assert.equal(hiddenCompanionSection(base, 'browser-use:stagehand-native', { toolNames: ['stagehand_click'] }), false, '工具开启时保留')
+  // 裸 server 名段(内置连接器 linear / notion / tencent-docs 按 server 名注册段,不带 mcp: 前缀):
+  // 按宿主 server 名单识别;名单里没有这个段名(认不出 server)时不裁。
+  const servers = new Set(['linear'])
+  assert.equal(hiddenCompanionSection({ ...base, servers: { linear: 'off' } }, 'linear', { serverNames: servers }), true)
+  assert.equal(hiddenCompanionSection(base, 'linear', { serverNames: servers }), false)
+  assert.equal(hiddenCompanionSection({ ...base, groups: { mcp: 'off' } }, 'linear', { serverNames: servers }), true)
+  assert.equal(hiddenCompanionSection({ ...base, groups: { mcp: 'off' } }, 'linear', { serverNames: new Set() }), false, '认不出 server 时不裁')
+  // 前缀段只在命中时才需要枚举工具名,Host 据此避免每个请求都白跑工具表。
+  assert.equal(hasPrefixMembers('browser-use:stagehand-native'), true)
+  assert.equal(hasPrefixMembers('team:policy'), false)
+})
+
+test('配套段名字口径：Host 与 Client 共用一份，面板列成只读行', () => {
+  for (const name of [
+    'tool:read', 'mcp:demo', 'mcp:demo:tools', 'team:policy',
+    'mcp-resource-servers', 'subagent-roles:catalog',
+    'browser-use:stagehand-native', 'computer-use:cua-driver-native',
+    'tools:ptc-only', 'tools:sdk',
+  ]) {
+    assert.equal(isCompanionSectionName(name), true, `${name} 应判为配套段`)
+  }
+  // 不是配套段的段照旧由面板单独开关:模式驱动的约束(plan:*)、混合内容的交付物段、
+  // 宿主固定段与未知段都不绑工具。
+  for (const name of [
+    'harness:identity', 'context:file-reference', 'ui:deliverable-file-references',
+    'plan:policy', 'plan:status', 'team:identity', '',
+  ]) {
+    assert.equal(isCompanionSectionName(name), false, `${name} 不应判为配套段`)
+  }
+})
+
+test('成员展开：前缀成员换成实际工具名，普通成员原样（面板明细用）', () => {
+  const names = ['read', 'stagehand_click', 'stagehand_navigate', 'cua', 'mcp__x__y']
+  assert.deepEqual(expandCompanionMembers(['cua', 'stagehand_*'], names), ['cua', 'stagehand_click', 'stagehand_navigate'])
+  // 前缀一个都没匹配上:不产出模式本身(面板据此显示「未识别到绑定工具」,而不是误报不注入)。
+  assert.deepEqual(expandCompanionMembers(['stagehand_*'], ['read']), [])
 })
 
 test('延迟占位：保留每个参数的名称与类型，只剥说明与默认值', () => {
@@ -259,6 +342,13 @@ test('状态归一化：版本不符整份作废，重复 id 去掉，坏引用�
     profiles: [{ id: 'a', tools: { tool_search: 'off', read: 'off' } }],
   }).profiles[0]
   assert.deepEqual(cleaned.tools, { read: 'off' })
+  // 配套段(tool:* / mcp:<server> / team:policy)不进 sections 通配表:它们的出现与否
+  // 只看来源状态,旧状态里的残留读入即剪掉,面板只读列出、不提供开关。
+  const prunedSections = normalizeState({
+    version: 4,
+    profiles: [{ id: 'a', sections: { 'harness:identity': false, 'tool:read': false, 'mcp:demo': false, 'team:policy': false } }],
+  }).profiles[0]
+  assert.deepEqual(prunedSections.sections, { 'harness:identity': false })
 })
 
 test('工作区默认档位：按会话 cwd 记录/读取，不回落其它工作区的 lastUsedId', () => {

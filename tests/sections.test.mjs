@@ -11,14 +11,18 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 import { apply } from '../src/index.ts'
-import { ENVIRONMENT_CONTEXT } from '../src/host/constants.ts'
+import { DEFAULT_PROFILES, ENVIRONMENT_CONTEXT } from '../src/host/constants.ts'
 import { normalizeState } from '../src/host/state.ts'
 
-function fakeHost({ schemas = [] } = {}) {
+function fakeHost({ schemas = [], servers = [], schemasUnavailable = false } = {}) {
   const events = new Map()
   const ctx = {
     get(name) {
       if (name === 'sessions') return { get: () => null }
+      // 宿主的 MCP server 名单;不传 servers = 没有该服务(装配会退回按工具名反查 server)。
+      if (name === 'mcpManager' && servers.length > 0) {
+        return { list: () => servers.map((server) => ({ name: server })) }
+      }
       return undefined
     },
     on(name, listener, options) {
@@ -41,7 +45,11 @@ function fakeHost({ schemas = [] } = {}) {
     },
     tools: {
       register: () => () => {},
-      schemas: () => schemas,
+      // schemasUnavailable:模拟宿主没有 schemas() 查询面(抛 TypeError),区别于「可见工具为空」。
+      schemas: () => {
+        if (schemasUnavailable) throw new TypeError('ctx.tools.schemas is not a function')
+        return schemas
+      },
       definitions: () => [],
       view: () => ({ restrictableNames: [] }),
     },
@@ -178,7 +186,9 @@ test('装配过滤:关掉的段被移除,人设/附加规则受保护,sccFullSec
         'mcp:demo': false,
       },
       channels: {},
-      groups: {},
+      // 协作组关闭 → team:policy 由配套段规则自动移除(宿主只按 Agent Teams 模式出正文,
+      // 不看工具可见性,不裁段就会留下描述不存在工具的协作规则)。
+      groups: { delegation: 'off' },
       // demo server 被隐藏 → 它的指令段自动移除;other server 未配置 → 段保留。
       servers: { demo: 'off' },
       // 工具引导不单独配置:read 工具隐藏后 tool:read 由 hiddenToolGuide 自动移除。
@@ -213,13 +223,15 @@ test('装配过滤:关掉的段被移除,人设/附加规则受保护,sccFullSec
         { name: 'tool:write', text: 'write' },
         { name: 'mcp:demo', text: 'demo instructions' },
         { name: 'mcp:other', text: 'other instructions' },
+        { name: 'team:policy', text: 'team policy' },
       ],
       contexts: [{ name: 'working-directory:current', text: 'cwd' }],
     }
     const filtered = await hook.listener(assembly, { agent }, async () => assembly)
     // deployment:persona-prefix 的 false 在归一化时被剪掉(人设走专用开关);
     // tool:read 因为 read 工具本身被隐藏而自动移除,tool:write 仍保留;
-    // mcp:demo 因为该 server 在档位里关闭而移除,mcp:other(未配置=开启)保留。
+    // mcp:demo 因为该 server 在档位里关闭而移除,mcp:other(未配置=开启)保留;
+    // team:policy 因为协作组关闭(四个 team_task_* 全隐藏)而移除。
     assert.deepEqual(filtered.sections.map((section) => section.name), [
       'deployment:persona-prefix',
       'session-context-config:contract',
@@ -234,6 +246,116 @@ test('装配过滤:关掉的段被移除,人设/附加规则受保护,sccFullSec
     if (previousHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previousHome
   }
+})
+
+test('Chat 档位：已知段与配套段全部移除，已知上下文全部关闭', async () => {
+  const chat = DEFAULT_PROFILES.find((entry) => entry.id === 'chat')
+  assert.ok(chat, '缺少 chat 预设')
+  // 前缀成员(browser-use 的 stagehand_*)按可见工具名判定;这里给一个该族工具,
+  // 让「other 组关闭 → 整族隐藏 → 引导段移除」这条链路走到(可见名单里一个都没有时同样移除,
+  // 只有宿主查询面不可用、拿不到名单时才保守不裁,见「前缀成员」用例)。
+  const { events, agent } = await applyWithProfile({ ...chat }, { schemas: [{ name: 'stagehand_click' }] })
+  const hook = events.get('system-prompt/assemble')?.[0]
+  assert.ok(hook, '没有注册 system-prompt/assemble 过滤器')
+  // 已知段 + 配套段(tool: / mcp: / team:policy / 资源服务器 / 子代理角色 / PTC / 浏览器 / Computer Use)。
+  // 人设两段不在列表里:它们靠 agent 作用域空影子变空,不靠删除。
+  const sectionNames = [
+    'harness:identity', 'subagent-roles:catalog', 'context:file-reference',
+    'ui:deliverable-file-references', 'harness:source', 'app:web-surface',
+    'plan:policy', 'plan:status', 'tools:ptc-only', 'tools:sdk', 'team:policy',
+    'browser-use:stagehand-native', 'computer-use:cua-driver-native', 'mcp-resource-servers',
+    'tool:read', 'mcp:demo',
+  ]
+  const contextNames = [
+    'working-directory:current', 'sandbox:policy', 'approval:policy', 'subagent:identity',
+    'tool:subagent:depth', 'tool:subagent_fork:depth', 'session-context-config:environment',
+    'harness:source', 'app:web-surface',
+  ]
+  const assembly = {
+    sections: sectionNames.map((name) => ({ name, text: `${name} 正文` })),
+    contexts: contextNames.map((name) => ({ name, text: `${name} 正文` })),
+  }
+  const filtered = await hook.listener(assembly, { agent }, async () => assembly)
+  assert.deepEqual(filtered.sections, [], 'Chat 档位下不应剩下任何已知段')
+  assert.deepEqual(filtered.contexts, [], 'Chat 档位下不应剩下任何已知上下文')
+})
+
+test('present 关闭时：交付物段保留但换成只讲链接格式的正文', async () => {
+  const off = await applyWithProfile({ tools: { present: 'off' } })
+  const offHook = off.events.get('system-prompt/assemble')?.[0]
+  const hostText = 'Prefer showing the primary results within your final response alongside a brief explanation. Do not call present just to list edited source files. Use present to publish complete deliverables.'
+  const assembly = {
+    sections: [
+      { name: 'ui:deliverable-file-references', text: hostText },
+      { name: 'harness:identity', text: 'identity' },
+    ],
+    contexts: [],
+  }
+  const filtered = await offHook.listener(assembly, { agent: off.agent }, async () => assembly)
+  const section = filtered.sections.find((entry) => entry.name === 'ui:deliverable-file-references')
+  // 段保留(不是配套段),正文换成链接格式版:不再出现 present,但格式规则仍在。
+  assert.ok(section, '该段应保留')
+  assert.doesNotMatch(section.text, /present/i)
+  assert.match(section.text, /link every mention of an existing file/)
+  assert.match(section.text, /!\[Description\]/)
+
+  // 对照组 1:present 开启时正文原样透传。
+  const on = await applyWithProfile({ tools: {} })
+  const onHook = on.events.get('system-prompt/assemble')?.[0]
+  const kept = await onHook.listener(assembly, { agent: on.agent }, async () => assembly)
+  assert.equal(kept.sections.find((entry) => entry.name === 'ui:deliverable-file-references')?.text, hostText)
+
+  // 对照组 2:宿主文案已改(首句对不上基线)时不替换——宁可多注入一句 present 指令,
+  // 也不要拿过时的替换文本盖掉宿主新增的规则。
+  const rewritten = {
+    sections: [{ name: 'ui:deliverable-file-references', text: 'Rewritten host guidance: use present when useful.' }],
+    contexts: [],
+  }
+  const untouched = await offHook.listener(rewritten, { agent: off.agent }, async () => rewritten)
+  assert.equal(untouched.sections[0].text, rewritten.sections[0].text)
+})
+
+test('裸 server 名段：旧状态残留的 sections 键不再生效，只跟 server 终态', async () => {
+  // 内置连接器(linear / notion / tencent-docs)按 server 名注册段。它成为配套段之后,面板里
+  // 已是只读行、没有入口改回去:旧状态里手动关过的 sections 键若继续生效,就会出现
+  // 「只读行说会注入、装配却删掉」,而且用户无从恢复。
+  const servers = ['linear']
+  const assembly = {
+    sections: [
+      { name: 'linear', text: 'linear guidance' },
+      { name: 'harness:identity', text: 'identity' },
+    ],
+    contexts: [],
+  }
+  const on = await applyWithProfile({ sections: { linear: false, 'harness:identity': false } }, { servers })
+  const onHook = on.events.get('system-prompt/assemble')?.[0]
+  const kept = await onHook.listener(assembly, { agent: on.agent }, async () => assembly)
+  // server 开着:残留键被忽略、段保留;普通段的开关照常生效。
+  assert.deepEqual(kept.sections.map((section) => section.name), ['linear'])
+
+  // server 关闭:linear 段仍由配套段规则移除,普通段照常保留。
+  const off = await applyWithProfile({ sections: {}, servers: { linear: 'off' } }, { servers })
+  const offHook = off.events.get('system-prompt/assemble')?.[0]
+  const hidden = await offHook.listener(assembly, { agent: off.agent }, async () => assembly)
+  assert.deepEqual(hidden.sections.map((section) => section.name), ['harness:identity'])
+})
+
+test('前缀成员：整族工具被隐藏时移除引导段，工具名单拿不到时保守保留', async () => {
+  const section = { name: 'browser-use:stagehand-native', text: 'stagehand guidance' }
+  const assembly = { sections: [section], contexts: [] }
+  const run = async (overrides, hostOptions) => {
+    const { events, agent } = await applyWithProfile(overrides, hostOptions)
+    const hook = events.get('system-prompt/assemble')?.[0]
+    const filtered = await hook.listener(assembly, { agent }, async () => assembly)
+    return filtered.sections.map((entry) => entry.name)
+  }
+  // 工具开着(在可见名单里、终态为开启)→ 保留。
+  assert.deepEqual(await run({}, { schemas: [{ name: 'stagehand_click' }] }), ['browser-use:stagehand-native'])
+  // 整族被隐藏:被隐藏的工具不进宿主的可见名单,而这段正文是静态常量、不会自己变空 →
+  // 可见名单里一个 stagehand_* 都没有就必须移除,否则就是「工具关了、正文还在」。
+  assert.deepEqual(await run({ tools: { stagehand_click: 'off' } }, { schemas: [] }), [])
+  // 宿主查询面不可用(拿不到名单):分不清「没装载」与「全隐藏」,保守保留。
+  assert.deepEqual(await run({ tools: { stagehand_click: 'off' } }, { schemasUnavailable: true }), ['browser-use:stagehand-native'])
 })
 
 /**
@@ -251,7 +373,7 @@ function recordingAgent() {
   const registeredContexts = new Set()
   const ctx = {
     on: () => () => {},
-    tools: { restrict: () => () => {}, register: () => () => {} },
+    tools: { restrict: () => () => {}, register: () => () => {}, schemas: () => [] },
     systemPrompt: {
       section(section) {
         sections.push(section)

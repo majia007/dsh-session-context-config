@@ -22,6 +22,7 @@ import {
   type ContextProfile,
   type PersonaSlot,
 } from './constants.ts'
+import { isCompanionSectionName } from '../tool-guides.ts'
 
 /** 状态文件形状;落在 $DSH_HOME/session-context-config.json。 */
 export interface PluginState {
@@ -139,13 +140,13 @@ function normalizeContexts(input: unknown): Record<string, boolean> {
 }
 
 /** 只存 false:缺省=包含,与 contexts 同一套「默认值不落盘」规则。
- *  deployment:persona-*、tool:* 与 mcp:<server> 都不进通配表:人设走专用开关;
- *  tool:* 强绑定工具的启用状态、mcp:<server> 强绑定对应 server 的启用状态(来源隐藏时
- *  自动隐藏配套注入,不做单独配置),旧状态残留在这里剪掉。 */
+ *  deployment:persona-* 与配套段(`tool:*`、`mcp:<server>`、`team:policy` 这类)都不进通配表:
+ *  人设走专用开关;配套段强绑定来源状态(工具/组/server/工具族隐藏时自动移除配套注入,
+ *  不做单独配置),旧状态残留在这里剪掉。 */
 function normalizeSections(input: unknown): Record<string, boolean> {
   const out = normalizeContexts(input)
   for (const name of Object.keys(out)) {
-    if (name.startsWith('tool:') || name.startsWith('mcp:') || name.startsWith('deployment:persona-')) delete out[name]
+    if (isCompanionSectionName(name) || name.startsWith('deployment:persona-')) delete out[name]
   }
   return out
 }

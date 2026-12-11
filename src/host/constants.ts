@@ -116,6 +116,9 @@ export const GROUPS: ReadonlyArray<{ id: string; title: string; test: (name: str
   { id: 'platform', title: '平台', test: (n) => /^(load_workspace_dependencies|working_directory|lsp)/.test(n) },
   // 插件开发/宿主诊断:非常用,完整档延迟,精简与极简隐藏。
   { id: 'devtools', title: '插件开发', test: (n) => /^(plugin_manager|cordis_)/.test(n) },
+  // PTC 的程序入口(run_code / cua_run_code)不单独成组:PTC 是「批量执行方式」而不是功能。
+  // 按功能归组——run_code 没有独立功能、随 other;cua_run_code 与 cua 同属 Computer Use,
+  // 也落 other。为执行方式建组会让「关 PTC」连带关掉同组的功能工具。
   { id: 'other', title: '其他', test: () => true },
 ]
 
@@ -331,9 +334,8 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     description: '只留读写、搜索、终端与运行目录/依赖路径；交互、技能与网络、协作、编排、目标、调度、MCP、插件开发与第三方工具全部隐藏。',
     prompt: { prefix: { enabled: true, override: true, text: MINIMAL_PROMPT }, suffix: emptySlot() },
     contexts: { ...OFF_SLIM_CONTEXTS },
-    // MCP 组关闭 → 三个共享资源工具也隐藏;宿主 mcp-resource-servers 段正文会点名它们,
-    // 段不一起关就成「提示词要求调用一个不存在的工具」。Chat 档同理(见其 sections)。
-    sections: { 'mcp-resource-servers': false },
+    // MCP 资源服务器段随三个资源工具的终态自动移除(配套段),不写进 sections。
+    sections: {},
     baseline: defaultBaseline(),
     channels: {},
     injectDuplicateSkills: true,
@@ -417,9 +419,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
       'harness:source': false,
       'app:web-surface': false,
       'ui:deliverable-file-references': false,
-      // MCP 组关闭 → 三个共享资源工具隐藏，宿主 mcp-resource-servers 段正文会点名
-      // 它们，段不一起关就成「提示词要求调用一个不存在的工具」。
-      'mcp-resource-servers': false,
+      // mcp-resource-servers 随三个资源工具的终态自动移除(配套段),不写进 sections。
     },
     baseline: defaultBaseline(),
     // 裸跑定位：工作区指令（含全局 AGENTS.md）与技能目录都不注入。
@@ -469,7 +469,8 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
       'working-directory:current': false,
       'subagent:identity': false,
     },
-    channels: { workspaceInstructions: OFF, timeContext: OFF },
+    // 裸跑定位：工作区指令（含全局 AGENTS.md）、技能目录与时间采样都不注入。
+    channels: { workspaceInstructions: OFF, timeContext: OFF, 'skill-catalog': OFF },
     injectDuplicateSkills: true,
     injectedFirst: false,
     dedupeSkillToolResults: false,
@@ -481,7 +482,10 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
       'harness:identity': false,
       'context:file-reference': false,
       'ui:deliverable-file-references': false,
-      'mcp-resource-servers': false,
+      // 模式驱动的段也要关:否则进入计划模式仍会收到规则与状态行,就不是「全关」。
+      'plan:policy': false,
+      'plan:status': false,
+      // mcp-resource-servers 随三个资源工具的终态自动移除(配套段),不写进 sections。
     },
     baseline: defaultBaseline(),
     groups: {

@@ -3,6 +3,8 @@ import { createCatalog } from './catalog.ts'
 import { fenceRequest } from './connection-fence.ts'
 import { collectInjected, type InjectedChannel, type InjectedMessages } from './injected.ts'
 import { effectiveState, groupOf, serverOf } from './tools.ts'
+import { isCompanionSectionName } from '../tool-guides.ts'
+import { mcpServerNames } from './mcp-servers.ts'
 import { lastUsedFor, messageOf, normalizeState, recordLastUsed, recordSession, statePath, type PluginState } from './state.ts'
 import type { StateStore } from './state-store.ts'
 import type { ProfileRuntime } from './profiles.ts'
@@ -35,6 +37,11 @@ interface RoutesDeps {
   kit: SessionKit
   profiles: ProfileRuntime
   sources: SourceIndex
+  /** 段来源索引(可选:旧调用点/测试桩没有它时,未登记配套段一栏为空)。 */
+  sectionSources?: {
+    unbound(): Array<{ section: string; pkg: string }>
+    report(): { patched: boolean; captured: number }
+  }
   translations: TranslationRuntime
   injected: InjectedMessages
   note: (source: string, error: unknown) => void
@@ -92,7 +99,7 @@ function sendJson(response: HttpResponse, status: number, value: unknown): void 
 }
 
 export function createRoutes(deps: RoutesDeps): RoutesRuntime {
-  const { ctx, store, kit, profiles, sources, translations, injected, note, diagnostics } = deps
+  const { ctx, store, kit, profiles, sources, sectionSources, translations, injected, note, diagnostics } = deps
   const catalog = createCatalog(ctx, note, sources)
 
   /**
@@ -286,12 +293,12 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
         note(`prompt catalog:${kit.sessionIdOf(agent) ?? 'unknown'}`, error)
       }
     }
-    // 段过滤空文本(没内容就没有行);tool:* 与 mcp:<server> 不列:它们强绑定工具 /
-    // MCP server 状态,由 Host 自动跟随,面板不提供单独开关。上下文保留空文本:
-    // 被关掉的影子与条件上下文仍要占据行位;客户端据 chars 显示体量与「当前未出现」,
-    // 关闭与否由开关表达(关闭项只要有正文也照常报体量,基线见上面 promptBaseline)。
+    // 段过滤空文本(没内容就没有行);配套段例外——它们不进 `profile.sections`、不可单独
+    // 配置,但**要列出来**:用户看不到就不知道「为什么模型在说某个工具」,也无法判断
+    // 该去工具表里关哪一项。面板按 `companion` 标记渲染成只读行 + 绑定明细。
     const sectionRows = [...withBaseline(baseline.sections, sections).values()]
-      .filter((entry) => entry.chars > 0 && !entry.name.startsWith('tool:') && !entry.name.startsWith('mcp:'))
+      .filter((entry) => isCompanionSectionName(entry.name) || entry.chars > 0)
+      .map((entry) => (isCompanionSectionName(entry.name) ? { ...entry, companion: true } : entry))
     const contextRows = [...withBaseline(baseline.contexts, contexts).values()]
     // 消息按档位分组:每个档位只看使用它的会话。段的并集仍跨 preset(两者目的不同)。
     const groups = new Map<string, AgentLike[]>()
@@ -358,6 +365,13 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
       observedChannelsByProfile: prompt.observedChannelsByProfile,
       live,
       sources: sources.report(),
+      // 宿主已配置/已注册的 MCP server 名:面板据此把「裸 server 名段」(linear / notion /
+      // tencent-docs)认成只读配套段,判据与 Host 的 hiddenCompanionSection 同源。
+      mcpServers: [...mcpServerNames(ctx, note)],
+      // 未登记的配套段:注册包也提供工具、但段名不在成员表/豁免表里 → 面板「未登记的配套段」卡。
+      unboundSections: sectionSources?.unbound() ?? [],
+      // 段来源拦截的自报告:patched 为 false 时上面的清单不可信,面板据此提示「检测未生效」。
+      sectionSources: sectionSources?.report(),
       // ask_user_question 改写的可用性(官方参数结构是否仍与基线一致):面板据此禁用控件并提示。
       // 测试桩与旧快照可能没有这个方法,缺失时按「未提供」处理。
       askUser: typeof profiles.askStatus === 'function' ? profiles.askStatus() : undefined,

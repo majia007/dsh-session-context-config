@@ -146,14 +146,17 @@ test('snapshot:内置预设来自当前插件版本,不是已安装档位', asyn
   assert.equal(snapshot.defaults.some((profile) => profile.prompt?.prefix?.override === true), true)
 })
 
-test('snapshot:段目录渲染模板、过滤空段与工具引导段', async () => {
+test('snapshot:段目录渲染模板、过滤空段，配套段带 companion 标记', async () => {
   const { routes, diagnostics } = harness()
   const snapshot = await routes.snapshot()
-  assert.deepEqual(snapshot.sections.map((entry) => [entry.name, entry.text]), [
-    ['harness:identity', 'identity'],
-    ['deployment:persona-prefix', 'Model deepseek-v4.'],
-    ['third-party:probe', '第三方段正文'],
-    ['closed:section', '关闭段原文'],
+  // 空文本段不进目录;配套段(tool:*)例外——它要列出来,但带 companion 标记,
+  // 面板渲染成只读行 + 绑定明细(不可单独配置,是否注入看绑定工具的终态)。
+  assert.deepEqual(snapshot.sections.map((entry) => [entry.name, entry.text, entry.companion === true]), [
+    ['harness:identity', 'identity', false],
+    ['deployment:persona-prefix', 'Model deepseek-v4.', false],
+    ['tool:pwsh', 'pwsh guidance', true],
+    ['third-party:probe', '第三方段正文', false],
+    ['closed:section', '关闭段原文', false],
   ])
   assert.deepEqual(diagnostics, [])
 })
@@ -297,8 +300,9 @@ test('snapshot:多个根会话的段/上下文取并集,空影子不覆盖另一
   })
   const snapshot = await routes.snapshot()
   // 空影子(第一个会话的 tool:pwsh / identity)被第二个会话的正文覆盖;
-  // 只在第二个会话出现的段也进清单,顺序按首次出现。
+  // 只在第二个会话出现的段也进清单,顺序按首次出现。配套段(tool:pwsh)照常列出。
   assert.deepEqual(snapshot.sections.map((entry) => [entry.name, entry.text]), [
+    ['tool:pwsh', 'pwsh guidance'],
     ['third-party:only-b', 'B 档位独有'],
   ])
   assert.deepEqual(snapshot.contexts.map((entry) => [entry.name, entry.text]), [

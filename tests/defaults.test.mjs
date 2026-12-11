@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { DEFAULT_PROFILES, DEFER, FORCE, LITE_PROMPT, MINIMAL_PROMPT, OFF, ON } from '../src/host/constants.ts'
-import { effectiveState } from '../src/host/tools.ts'
+import { effectiveState, groupOf } from '../src/host/tools.ts'
 
 function profileById(id) {
   const profile = DEFAULT_PROFILES.find((entry) => entry.id === id)
@@ -41,8 +41,9 @@ test('默认预设：完整/精简/极简使用插件通用值，不是用户当
   assert.equal(minimal.groups.interaction, OFF)
   assert.equal(minimal.groups.mcp, OFF)
   assert.equal(minimal.contexts['working-directory:current'], undefined)
-  // MCP 组关闭会隐藏三个资源访问工具,段正文点名它们 → 段必须一起关。
-  assert.equal(minimal.sections['mcp-resource-servers'], false, 'MCP 组关闭时资源段也要关')
+  // MCP 组关闭会隐藏三个资源访问工具；资源服务器段是配套段，随这族工具的终态自动移除，
+  // 不再写进 sections（写进去也会被归一化剪掉）。
+  assert.equal(minimal.sections['mcp-resource-servers'], undefined, '资源段由配套段规则自动移除')
   // 附加规则是用户偏好,内置模板一律全关;用户在自己档位里勾开后才是开。
   for (const profile of [full, lean, minimal]) {
     assert.equal(profile.baseline.contract, false)
@@ -138,8 +139,8 @@ test('默认预设：Zen 关 MCP 与第三方，连 tool_search 一起隐藏', (
   for (const name of ['mcp_connector_demo', 'session_recall', 'plugin_manager']) {
     assert.equal(effectiveState(zen, name), OFF, `${name} 应关闭`)
   }
-  // MCP 组关闭 → 宿主 mcp-resource-servers 段点名三个共享资源工具,段必须一起关。
-  assert.equal(zen.sections['mcp-resource-servers'], false, 'MCP 组关闭时资源段也要关')
+  // MCP 组关闭 → 宿主 mcp-resource-servers 段是配套段,随三个资源工具自动移除。
+  assert.equal(zen.sections['mcp-resource-servers'], undefined, '资源段由配套段规则自动移除')
   // 裸跑:工作区指令(含全局 AGENTS.md)与技能目录都不注入。
   assert.equal(zen.channels.workspaceInstructions, OFF)
   assert.equal(zen.channels['skill-catalog'], OFF)
@@ -161,6 +162,37 @@ test('默认预设：Lite / Zen 提示词只做工具路由，不复述工具用
   assert.doesNotMatch(LITE_PROMPT, /read_image for images/)
   // 不写 <tools> 清单:工具说明由 tools 数组与 tool:* 引导段自动注入。
   assert.doesNotMatch(LITE_PROMPT, /<tools>/)
+})
+
+test('默认预设：PTC 入口按功能归组（随 other，不单独成组）', () => {
+  // PTC 是「批量执行方式」而不是功能:run_code 无独立功能、cua_run_code 与 cua 同属
+  // Computer Use,三者都随 other 组的档位取值。
+  assert.equal(groupOf('run_code'), 'other')
+  assert.equal(groupOf('cua_run_code'), 'other')
+  for (const id of ['minimal', 'zen', 'chat']) {
+    assert.equal(effectiveState(profileById(id), 'run_code'), OFF, `${id} 的 run_code 应关闭`)
+    assert.equal(effectiveState(profileById(id), 'cua_run_code'), OFF, `${id} 的 cua_run_code 应关闭`)
+  }
+  for (const id of ['full', 'lean', 'lite']) {
+    assert.equal(effectiveState(profileById(id), 'run_code'), DEFER, `${id} 的 run_code 应延迟`)
+  }
+})
+
+test('默认预设：Chat 连模式驱动段、技能目录与 PTC 一起关（全关语义）', () => {
+  const chat = profileById('chat')
+  // 模式驱动的段不会自己变空(计划模式一进就有正文),必须显式关掉才是「全关」。
+  assert.equal(chat.sections['plan:policy'], false)
+  assert.equal(chat.sections['plan:status'], false)
+  assert.equal(chat.channels['skill-catalog'], OFF, '技能目录消息也要关')
+  assert.equal(effectiveState(chat, 'run_code'), OFF, 'PTC 入口随 other 组一起关')
+  // 已知上下文全关(配套段之外,上下文没有自动跟随机制)。
+  for (const name of [
+    'working-directory:current', 'sandbox:policy', 'approval:policy', 'subagent:identity',
+    'tool:subagent:depth', 'tool:subagent_fork:depth', 'session-context-config:environment',
+    'harness:source', 'app:web-surface',
+  ]) {
+    assert.equal(chat.contexts[name], false, `${name} 应关闭`)
+  }
 })
 
 test('默认预设：行为改写开关按档位取值，不统一置否', () => {

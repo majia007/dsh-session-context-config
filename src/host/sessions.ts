@@ -10,6 +10,8 @@ export interface SessionKit {
   isBlank(agent: AgentLike | undefined | null): boolean
   isRootAgent(agent: AgentLike | undefined | null): boolean
   visibleSchemas(agent: AgentLike | undefined | null): Array<{ name: string; description?: unknown; parameters?: unknown }>
+  /** 可见工具名;宿主查询面不可用时返回 `undefined`(区别于「可见工具为空」),调用方据此保守处理。 */
+  visibleToolNames(agent: AgentLike | undefined | null): string[] | undefined
   definitionsOf(agent: AgentLike | undefined | null): ToolDefinitionLike[]
   /** 一条消息里的文本块(skill 正文与其它注入正文都按逐字相等比对)。 */
   messageTexts(message: unknown): string[]
@@ -84,6 +86,19 @@ export function createSessionKit(ctx: HostContext, note: (source: string, error:
     }
   }
 
+  /**
+   * 可见工具名;宿主查询面不可用时返回 undefined——与「可见工具为空」(空数组)分开。
+   * 前缀成员的配套段判定靠这个区别决定是「保守不裁」还是「整族不可见 → 移除」。
+   */
+  function visibleToolNames(agent: AgentLike | undefined | null): string[] | undefined {
+    try {
+      return (ctx.tools.schemas(agent) as Array<{ name?: unknown }>).map((schema) => String(schema?.name ?? ''))
+    } catch (error) {
+      note('schemas', error)
+      return undefined
+    }
+  }
+
   function definitionsOf(agent: AgentLike | undefined | null): ToolDefinitionLike[] {
     try {
       return ctx.tools.definitions(agent) as ToolDefinitionLike[]
@@ -129,5 +144,5 @@ export function createSessionKit(ctx: HostContext, note: (source: string, error:
     return null
   }
 
-  return { sessionOf, sessionIdOf, cwdOf, isBlank, isRootAgent, visibleSchemas, definitionsOf, messageTexts, visibleTexts, agentFor }
+  return { sessionOf, sessionIdOf, cwdOf, isBlank, isRootAgent, visibleSchemas, visibleToolNames, definitionsOf, messageTexts, visibleTexts, agentFor }
 }
