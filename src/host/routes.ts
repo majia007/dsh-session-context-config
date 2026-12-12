@@ -2,7 +2,7 @@ import { CHANNELS, DEFAULT_PROFILES, DEFER, OFF, ON, SEARCH_TOOL_NAME, VERSION, 
 import { createCatalog } from './catalog.ts'
 import { fenceRequest, prepareFence } from './connection-fence.ts'
 import { collectInjected, type InjectedChannel, type InjectedMessages } from './injected.ts'
-import { effectiveState, groupOf, serverOf } from './tools.ts'
+import { effectiveState, groupOf, serverOf, summaryFor, worthDeferring } from './tools.ts'
 import { isCompanionSectionName } from '../tool-guides.ts'
 import { mcpServerNames } from './mcp-servers.ts'
 import { lastUsedFor, messageOf, normalizeState, recordLastUsed, recordSession, statePath, type PluginState } from './state.ts'
@@ -409,8 +409,13 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
     for (const schema of schemas) {
       const stateOfTool = effectiveState(profile as ContextProfile, schema.name)
       if (stateOfTool === OFF) hidden.push(schema.name)
-      else if (stateOfTool === DEFER) deferred.push(schema.name)
-      else visible.push(schema.name)
+      else if (stateOfTool === DEFER) {
+        // 与 planFor 同一条判据:占位省不过标记成本的工具运行时不延迟,干跑也不能报成延迟。
+        const description = typeof schema.description === 'string' ? schema.description : undefined
+        const definition = { name: schema.name, description, parameters: schema.parameters }
+        if (worthDeferring(definition, summaryFor(profile as ContextProfile, schema.name, description))) deferred.push(schema.name)
+        else visible.push(schema.name)
+      } else visible.push(schema.name)
     }
     return { ok: true, profileId, total: schemas.length, hidden, deferred, visible }
   }

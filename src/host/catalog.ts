@@ -1,6 +1,5 @@
 import { GROUPS, SEARCH_TOOL_NAME } from './constants.ts'
-import { estimateTokens } from '../tokens.ts'
-import { firstSentence, groupOf, placehold, serverOf } from './tools.ts'
+import { definitionTokens, firstSentence, groupOf, placeholderTokens, serverOf, worthDeferring } from './tools.ts'
 import { readToolSchemas } from './tool-table.ts'
 import type { SourceIndex, ToolSource } from './sources.ts'
 import type { HostContext } from '../types.ts'
@@ -14,6 +13,8 @@ export interface CatalogTool {
   tokens: number
   /** 延迟时的初始占用：占位定义（【延迟】摘要 + 参数类型骨架）的估算 token。 */
   deferTokens: number
+  /** 延迟是否比完整定义省（省下的必须超过【延迟】标记成本）；false 时运行时按完整定义注入。 */
+  deferWorthwhile: boolean
   modes: string[]
   /** 工具来源(谁注册的);解析不出时缺省,面板显示「未识别」。 */
   source?: ToolSource
@@ -37,7 +38,8 @@ export function createCatalog(ctx: HostContext, note: (source: string, error: un
     const chars = name.length + description.length + parameters.length
     // 延迟占位走运行时同一条构造（占位描述 + 参数骨架），估算才和真机注入对得上。
     // 摘要按默认规则（描述首句）取：目录跨档位共享，profile.summaries 的自定义摘要不逐档位重算。
-    const placeholder = placehold({ name, description, parameters: schema.parameters }, firstSentence(description) || name)
+    const definition = { name, description, parameters: schema.parameters }
+    const summary = firstSentence(description) || name
     return {
       name,
       // 全文下发：面板要能读完整说明（列宽不够由 CSS 折行），不再截前 N 字符。
@@ -45,9 +47,11 @@ export function createCatalog(ctx: HostContext, note: (source: string, error: un
       group: groupOf(name),
       server: serverOf(name),
       chars,
-      // 与面板其它体量文案同一个估算器(汉字与拉丁分档),不在工具这里另立一套系数。
-      tokens: estimateTokens(name + description + parameters),
-      deferTokens: estimateTokens(String(placeholder.name) + String(placeholder.description ?? '') + JSON.stringify(placeholder.parameters)),
+      // 与面板其它体量文案同一个估算器(汉字与拉丁分档)、同一份构造,不在工具这里另立一套。
+      tokens: definitionTokens(definition),
+      deferTokens: placeholderTokens(definition, summary),
+      // 运行时判定不值得延迟的工具按完整定义注入,面板不画「省到多少」的箭头。
+      deferWorthwhile: worthDeferring(definition, summary),
       modes: [],
     }
   }

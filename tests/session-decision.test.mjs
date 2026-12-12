@@ -39,11 +39,16 @@ const SOURCE_EVENTS = [
 ]
 const OWN_EVENTS = [{ seq: 3, type: 'turn/start', time: 5000 }]
 
+/** 一份「够大」的工具定义:占位要省得过【延迟】标记成本,运行时才会真的延迟(见 worthDeferring)。 */
 function tool(name) {
   return {
     name,
-    description: `${name} 的完整描述第一句。第二句不该进摘要。`,
-    parameters: { type: 'object', properties: { [name]: { type: 'string' } } },
+    description: `${name} 的完整描述第一句，说清它做什么。第二句是边界与路由提示，延迟占位里看不到。`,
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: { [name]: { type: 'string', description: '参数说明会被占位剥掉，占位因此真的更小。' } },
+    },
   }
 }
 

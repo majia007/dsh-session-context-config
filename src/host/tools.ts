@@ -245,10 +245,55 @@ export function summaryFor(profile: ContextProfile, toolName: string, descriptio
 /** 延迟占位描述的固定前缀:既是模型看到的标记,也是来源解析识别「这不是原注册」的依据。 */
 export const DEFERRED_DESCRIPTION_PREFIX = '【延迟】'
 
+/** 占位描述的固定后缀:告诉模型怎么把完整定义取回来。 */
+export const DEFERRED_DESCRIPTION_SUFFIX = '（完整参数用 tool_search）'
+
+/**
+ * 占位标记(前缀 + 取回提示)本身的估算 token 成本。
+ *
+ * 延迟只在**省下的 token 超过它**时才划算:小工具的完整定义本来就短,套上标记反而更长。
+ * 判据见 `worthDeferring`。
+ */
+export const DEFERRED_MARKER_TOKENS = estimateTokens(`${DEFERRED_DESCRIPTION_PREFIX}${DEFERRED_DESCRIPTION_SUFFIX}`)
+
 export function placehold(schema: ToolDefinitionLike, summary: string): { name: string; description: string; parameters: unknown } {
   return {
     name: schema.name,
-    description: `${DEFERRED_DESCRIPTION_PREFIX}${summary}（完整参数用 tool_search）`,
+    description: `${DEFERRED_DESCRIPTION_PREFIX}${summary}${DEFERRED_DESCRIPTION_SUFFIX}`,
     parameters: skeleton(schema.parameters ?? { type: 'object', properties: {} }),
   }
+}
+
+/** 这份定义是不是本插件自己注册的延迟占位(不能再拿它当完整定义算一次成本)。 */
+export function isDeferredPlaceholder(definition: ToolDefinitionLike): boolean {
+  return String(definition.description ?? '').startsWith(DEFERRED_DESCRIPTION_PREFIX)
+}
+
+/** 一份工具定义(名字 + 描述 + 参数 JSON)的估算体量:目录面板与延迟决策共用同一份口径。 */
+export function definitionTokens(definition: ToolDefinitionLike): number {
+  const parameters = definition.parameters ? JSON.stringify(definition.parameters) : ''
+  return estimateTokens(`${definition.name}${definition.description ?? ''}${parameters}`)
+}
+
+/** 延迟占位(名字 + 占位描述 + 骨架参数)的估算体量。 */
+export function placeholderTokens(definition: ToolDefinitionLike, summary: string): number {
+  const placeholder = placehold(definition, summary)
+  return estimateTokens(`${placeholder.name}${placeholder.description}${JSON.stringify(placeholder.parameters)}`)
+}
+
+/** 延迟能省下的估算 token;负数表示占位比完整定义更长。 */
+export function deferSaving(definition: ToolDefinitionLike, summary: string): number {
+  return definitionTokens(definition) - placeholderTokens(definition, summary)
+}
+
+/**
+ * 这个工具值不值得延迟:占位必须比完整定义省出**超过标记成本**的 token。
+ *
+ * 实测(会话语料里 128 份真实定义):`job_list` 35 → 41、`schedule_view` 39 → 43、
+ * `team_task_get` 59 → 61,延迟是净亏;`web_fetch` / `revoke_plan_grants` 这类只省 1~2 token,
+ * 也抵不掉标记成本。这类工具照配置记成「延迟」,但落地时直接注入完整定义——
+ * 占位存在的意义是省上下文,省不动就不该多花。
+ */
+export function worthDeferring(definition: ToolDefinitionLike, summary: string): boolean {
+  return deferSaving(definition, summary) > DEFERRED_MARKER_TOKENS
 }

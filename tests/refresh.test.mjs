@@ -20,11 +20,19 @@ import { assertHostOutputSchema } from './host-schema.mjs'
 
 const tick = (ms = 360) => new Promise((resolve) => setTimeout(resolve, ms))
 
+/**
+ * 一份「够大」的工具定义:运行时只在占位省得过【延迟】标记成本时才延迟,
+ * 所以测试里的延迟工具必须像真实工具那样带第二句描述与参数说明。
+ */
 function tool(name) {
   return {
     name,
-    description: `${name} 的完整描述第一句。第二句不该进摘要。`,
-    parameters: { type: 'object', properties: { [name]: { type: 'string' } } },
+    description: `${name} 的完整描述第一句，说清它做什么。第二句是边界与路由提示，延迟占位里看不到。`,
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: { [name]: { type: 'string', description: '参数说明会被占位剥掉，占位因此真的更小。' } },
+    },
   }
 }
 
@@ -381,5 +389,27 @@ test('延迟档位的等待改写:占位与改写只注册一次,执行仍走 as
     assert.deepEqual(calls.askTimed.map((call) => [call.callId, call.timeoutMs]), [['call-1', 15_000]])
     // 有延迟工具 → tool_search 照常注入。
     assert.equal(host.rootRegistrations.some((definition) => definition.name === 'tool_search'), true)
+  })
+})
+
+test('占位省不过标记成本的工具不延迟:直接注入完整定义', async () => {
+  await withHome([profile('defer-devtools', 's12', { devtools: 'defer' })], async () => {
+    const host = fakeHost()
+    // 小工具:一句话描述、没有参数说明——套上【延迟】标记后占位反而更长(见 worthDeferring)。
+    const tiny = {
+      name: 'cordis_inspect_get',
+      description: 'Read one Cordis inspect query result.',
+      parameters: { type: 'object', properties: { id: { type: 'string' } } },
+    }
+    host.state.definitions = [tiny, tool('plugin_manager')]
+    apply(host.ctx)
+
+    const fake = fakeAgent('s12', host)
+    host.ctx.agents.roots = () => [fake.agent]
+    host.ctx.agents.list = () => [fake.agent]
+    await host.events.get('agent/created')?.[0]?.listener({ agent: fake.agent })
+
+    // 同一组里够大的工具照常延迟,小工具不注册占位(= 完整定义照常进 tools 数组)。
+    assert.deepEqual(fake.registerCalls.map((definition) => definition.name), ['plugin_manager'])
   })
 })

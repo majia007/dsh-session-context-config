@@ -10,7 +10,7 @@ import test from 'node:test'
 import { SESSIONS_LIMIT } from '../src/host/constants.ts'
 import { defaultState, lastUsedFor, normalizeState, recordLastUsed, recordSession, WORKSPACES_LIMIT, workspaceKey } from '../src/host/state.ts'
 import { estimateTokens } from '../src/tokens.ts'
-import { effectiveServerState, effectiveState, firstSentence, groupOf, hiddenCompanionSection, hiddenToolGuide, mcpSectionServer, placehold, serverOf, skeleton, summaryFor, SUMMARY_TOKEN_BUDGET } from '../src/host/tools.ts'
+import { deferSaving, DEFERRED_MARKER_TOKENS, effectiveServerState, effectiveState, firstSentence, groupOf, hiddenCompanionSection, hiddenToolGuide, mcpSectionServer, placehold, serverOf, skeleton, summaryFor, SUMMARY_TOKEN_BUDGET, worthDeferring } from '../src/host/tools.ts'
 import { TOOL_GUIDE_GROUPS, TOOL_GUIDE_MEMBERS, expandCompanionMembers, hasPrefixMembers, isCompanionSectionName } from '../src/tool-guides.ts'
 import { apply, inject, name } from '../src/index.ts'
 
@@ -287,6 +287,24 @@ test('占位定义带延迟标记，参数保留类型', () => {
   assert.match(placeholder.description, /^【延迟】/)
   assert.deepEqual(Object.keys(placeholder.parameters.properties).sort(), ['limit', 'path'])
   assert.equal(placeholder.parameters.properties.limit.type, 'number')
+})
+
+test('延迟值不值得:省下的必须超过【延迟】标记成本', () => {
+  // 小工具(一句话描述 + 无参数说明)的占位反而更长:套上标记是净亏,不该延迟。
+  const tiny = { name: 'job_list', description: 'List your background jobs (running and finished).', parameters: { type: 'object', properties: {} } }
+  assert.ok(deferSaving(tiny, firstSentence(tiny.description)) < 0)
+  assert.equal(worthDeferring(tiny, firstSentence(tiny.description)), false)
+
+  // 带第二句描述与参数说明的工具:省出的 token 远超标记成本。
+  const big = {
+    name: 'plugin_manager',
+    description: '列出插件或切换它们的启用状态。第二句与参数说明不该进占位。',
+    parameters: { type: 'object', properties: { target: { type: 'string', description: '组合包名或 include:<行 id>，插件行与组合包分别用各自的入口。' } } },
+  }
+  assert.ok(deferSaving(big, firstSentence(big.description)) > DEFERRED_MARKER_TOKENS)
+  assert.equal(worthDeferring(big, firstSentence(big.description)), true)
+  // 手写摘要也要计入:摘要越长,能省的越少(判据带的是实际要写进占位的那份摘要)。
+  assert.ok(deferSaving(tiny, '很长的一段手写摘要，'.repeat(20)) < deferSaving(tiny, firstSentence(tiny.description)))
 })
 
 test('状态归一化：版本不符整份作废，重复 id 去掉，坏引用回落', () => {

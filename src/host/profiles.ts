@@ -2,7 +2,7 @@ import { ASK_TOOL_NAME, CONTEXT_ORDER_FALLBACK, CONTEXT_ORDER_NAMES, DEFER, OFF,
 import { createAskShadowRuntime, type AskToolStatus } from './ask-shadow.ts'
 import type { StateStore } from './state-store.ts'
 import type { SessionKit } from './sessions.ts'
-import { effectiveState, placehold, serverOf, summaryFor, groupOf, type ToolDefinitionLike } from './tools.ts'
+import { effectiveState, isDeferredPlaceholder, placehold, serverOf, summaryFor, groupOf, worthDeferring, type ToolDefinitionLike } from './tools.ts'
 import { detectShellTool } from './environment-facts.ts'
 import type { AgentLike, AgentContext, HostContext, ToolDefinition } from '../types.ts'
 
@@ -127,7 +127,13 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
         hidden.push(name)
       } else if (stateOfTool === DEFER) {
         const definition = byName.get(name)
-        deferred.set(name, summaryFor(profile, name, definition?.description))
+        const summary = summaryFor(profile, name, definition?.description)
+        // 占位省不过【延迟】标记成本的工具不值得延迟(小工具的占位反而更长,见 worthDeferring):
+        // 档位记录不变,只是落地时不瘦身、直接注入完整定义。
+        // definitions 里已经是本插件注册的占位时不重估——拿占位当完整定义算会误判成「不值得」,
+        // refresh 会把刚注册好的占位当成消失的工具撤掉。
+        if (definition && !isDeferredPlaceholder(definition) && !worthDeferring(definition, summary)) continue
+        deferred.set(name, summary)
         // 只记真实定义:extraNames 里被别的 restrict 挡掉的工具没有定义,
         // 塞一份空壳会污染后续 tool_search(之后真定义出现也不再被采纳)。
         const previous = previousOriginals?.get(name)

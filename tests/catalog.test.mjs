@@ -85,6 +85,9 @@ test('catalog: acquireScope 保留 receiver，目录可用且租约被释放', a
   assert.ok(longTool.tokens > longTool.deferTokens)
   assert.ok(longTool.deferTokens > 0)
   assert.ok(read.tokens > 0 && read.deferTokens > 0)
+  // 值得延迟的只有真能省的工具:一句话 + 无参数说明的 `read` 占位更长,面板不画箭头。
+  assert.equal(longTool.deferWorthwhile, true)
+  assert.equal(read.deferWorthwhile, false)
   assert.deepEqual(resolvedNames, ['long_tool', 'read'])
   assert.equal(disposed, 1)
 })

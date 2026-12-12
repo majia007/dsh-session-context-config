@@ -85,8 +85,17 @@ function harness() {
     cwdOf: (value) => value?.session?.header?.cwd ?? null,
     isBlank: () => false,
     visibleSchemas: () => [
-      { name: 'read' },
-      { name: 'mcp__srv__call' },
+      // 干跑清单与运行时同一条延迟判据:定义要够「大」(参数带说明)才会被判成延迟。
+      {
+        name: 'read',
+        description: '读取文件。第二句不该进摘要。',
+        parameters: { type: 'object', properties: { path: { type: 'string', description: '绝对路径；延迟占位会剥掉这段说明，所以占位一定更小。' } } },
+      },
+      {
+        name: 'mcp__srv__call',
+        description: '调用远端工具。边界与路由提示不进占位。',
+        parameters: { type: 'object', properties: { target: { type: 'string', description: '远端工具名；延迟占位会剥掉这段说明，所以占位一定更小。' } } },
+      },
       // tool_search 是自动注入的基础设施,干跑清单不列它。
       { name: 'tool_search' },
     ],
