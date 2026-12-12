@@ -26,6 +26,8 @@ export interface CatalogTool {
   tokens: number
   /** 延迟时的初始占用（占位定义估算）；旧 Host 快照没有这个字段。 */
   deferTokens?: number
+  /** 延迟是否真能省（省下的超过【延迟】标记成本）；false 时 Host 按完整定义注入。旧快照没有该字段。 */
+  deferWorthwhile?: boolean
   modes?: string[]
   source?: ToolSource
 }

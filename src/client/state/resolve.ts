@@ -28,8 +28,11 @@ export function effective(profile: Partial<Profile>, tool: { name: string; group
   return ON
 }
 
-/** 延迟时的初始占用:新 Host 在目录里算好;旧快照缺字段时按总占用的 35% 估(历史口径)。 */
-export function deferTokensOf(tool: { tokens: number; deferTokens?: number }): number {
+/** 延迟时的初始占用:新 Host 在目录里算好;旧快照缺字段时按总占用的 35% 估(历史口径)。
+ *  Host 判定「占位不比完整定义省」的工具按完整定义注入,初始占用就是总占用——否则
+ *  组卡片会把省不下来的量算成省了的(`deferWorthwhile: false`)。 */
+export function deferTokensOf(tool: { tokens: number; deferTokens?: number; deferWorthwhile?: boolean }): number {
+  if (tool.deferWorthwhile === false) return tool.tokens
   return tool.deferTokens ?? Math.max(8, Math.round(tool.tokens * 0.35))
 }
 

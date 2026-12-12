@@ -34,15 +34,17 @@ export function stateTag(effectiveState: string, rowState: string): ReactElement
 
 /** 体量标签:默认是开启时的总占用;延迟生效时同一枚标签里再带一个初始占用(箭头右侧)。
  *  合并成一枚是因为名字列宽有限:名字 + 状态 + 两枚标签会把长工具名压成省略号,分两行又显拥挤。
- *  估算值必须带「约 N token」:精确的字符数在别处写作「N 字」,两种口径靠前缀与单位区分。 */
-function tokenTag(tokens: number, initial?: number): ReactElement {
+ *  估算值必须带「约 N token」:精确的字符数在别处写作「N 字」,两种口径靠前缀与单位区分。
+ *  `notWorthwhile` = Host 判定占位不省 token(标记比省下的还多)的工具:实际按完整定义注入,不画箭头。 */
+function tokenTag(tokens: number, initial?: number, notWorthwhile?: boolean): ReactElement {
   const total = formatTokens(tokens)
+  const shrinks = initial !== undefined && notWorthwhile !== true
   const title = initial === undefined
     ? '总占用：开启时的工具定义（名字 + 描述 + 参数）的估算'
-    : `总占用：开启时约 ${total} token；延迟时实际注入的占位（【延迟】摘要 + 参数类型骨架）约 ${formatTokens(initial)} token`
-  const text = initial === undefined
-    ? `约 ${total} token`
-    : `约 ${total} → ${formatTokens(initial)} token`
+    : shrinks
+      ? `总占用：开启时约 ${total} token；延迟时实际注入的占位（【延迟】摘要 + 参数骨架 + 取回提示）约 ${formatTokens(initial)} token`
+      : `总占用约 ${total} token；占位（【延迟】标记 + 摘要 + 取回提示）约 ${formatTokens(initial)} token，不比完整定义省，实际按完整定义注入`
+  const text = shrinks ? `约 ${total} → ${formatTokens(initial)} token` : `约 ${total} token`
   return h('span', { className: styles.tokenTag, title }, h(Tag, null, text))
 }
 
@@ -62,6 +64,7 @@ function sourceLine(tool: CatalogTool): ReactElement {
 export function toolRow(tool: CatalogTool, profile: Profile, setToolState: (toolName: string, state: string) => void): ReactElement {
   const state = effective(profile, tool)
   const raw = profile.tools?.[tool.name] ?? ON
+  const deferred = state === DEFER
   return h(
     'div',
     { className: styles.tool, key: tool.name },
@@ -73,7 +76,7 @@ export function toolRow(tool: CatalogTool, profile: Profile, setToolState: (tool
         { className: styles.nameLine },
         h('span', { className: styles.nm, title: tool.name }, tool.name),
         stateTag(state, raw),
-        tokenTag(tool.tokens, state === DEFER ? deferTokensOf(tool) : undefined),
+        tokenTag(tool.tokens, deferred ? deferTokensOf(tool) : undefined, deferred && tool.deferWorthwhile === false),
       ),
       sourceLine(tool),
     ),
