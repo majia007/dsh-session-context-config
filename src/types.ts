@@ -93,11 +93,15 @@ export interface HostContext {
   effect(fn: () => () => void, label?: string): void
   tools: {
     register(definition: unknown): () => void
-    schemas(agent: unknown): unknown[]
-    definitions(agent?: unknown): unknown[]
+    /** 0.3.0 的工具表读取面(工具执行器改根注册表后取代 schemas)。 */
+    getAll?(agent: unknown): unknown[]
+    /** rc.5 及更早的工具表读取面;0.3.0 已移除,按运行时判形兜底。 */
+    schemas?(agent: unknown): unknown[]
+    definitions?(agent?: unknown): unknown[]
     /** 按作用域取已注册定义(档位改写 ask_user_question 前要读官方定义);老宿主可能没有。 */
     get?(name: string, scope?: unknown): unknown
-    view(agent: unknown): { restrictableNames?: string[] } | undefined
+    /** 私有视图(继承层名单);0.3.0 已移除,拿不到时调用方降级。 */
+    view?(agent: unknown): { restrictableNames?: string[] } | undefined
   }
   agents: {
     list(): AgentLike[]

@@ -166,10 +166,12 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
    * (planFor 按「拿不到继承层名单」走),不会崩。宿主升级后按 checkout 复核这个入口。
    */
   function inheritedNames(agent: AgentLike): Set<string> | null {
+    const view = (ctx.tools as { view?: (scope: unknown) => { restrictableNames?: Iterable<string> } | undefined }).view
+    if (typeof view !== 'function') return null
     try {
-      const view = ctx.tools.view(agent) as { restrictableNames?: Iterable<string> } | undefined
-      if (!view || view.restrictableNames === undefined) return null
-      return new Set(view.restrictableNames)
+      const snapshot = view.call(ctx.tools, agent)
+      if (snapshot?.restrictableNames === undefined) return null
+      return new Set(snapshot.restrictableNames)
     } catch {
       return null
     }

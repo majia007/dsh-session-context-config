@@ -1,5 +1,6 @@
 import type { HostContext, AgentLike } from '../types.ts'
 import type { ToolDefinitionLike } from './tools.ts'
+import { readToolDefinitions, readToolSchemas } from './tool-table.ts'
 
 /** 会话与 agent 的小工具集:身份解析、空白/根判定、schema 与定义读取。 */
 export interface SessionKit {
@@ -79,7 +80,7 @@ export function createSessionKit(ctx: HostContext, note: (source: string, error:
 
   function visibleSchemas(agent: AgentLike | undefined | null) {
     try {
-      return ctx.tools.schemas(agent) as Array<{ name: string; description?: unknown; parameters?: unknown }>
+      return readToolSchemas(ctx.tools, agent) as Array<{ name: string; description?: unknown; parameters?: unknown }>
     } catch (error) {
       note('schemas', error)
       return []
@@ -92,7 +93,7 @@ export function createSessionKit(ctx: HostContext, note: (source: string, error:
    */
   function visibleToolNames(agent: AgentLike | undefined | null): string[] | undefined {
     try {
-      return (ctx.tools.schemas(agent) as Array<{ name?: unknown }>).map((schema) => String(schema?.name ?? ''))
+      return readToolSchemas(ctx.tools, agent).map((schema) => String(schema?.name ?? ''))
     } catch (error) {
       note('schemas', error)
       return undefined
@@ -101,7 +102,7 @@ export function createSessionKit(ctx: HostContext, note: (source: string, error:
 
   function definitionsOf(agent: AgentLike | undefined | null): ToolDefinitionLike[] {
     try {
-      return ctx.tools.definitions(agent) as ToolDefinitionLike[]
+      return readToolDefinitions(ctx.tools, agent) as ToolDefinitionLike[]
     } catch (error) {
       note('definitions', error)
       return []

@@ -1,6 +1,6 @@
 import { CHANNELS, DEFAULT_PROFILES, DEFER, OFF, ON, SEARCH_TOOL_NAME, VERSION, type ContextProfile } from './constants.ts'
 import { createCatalog } from './catalog.ts'
-import { fenceRequest } from './connection-fence.ts'
+import { fenceRequest, prepareFence } from './connection-fence.ts'
 import { collectInjected, type InjectedChannel, type InjectedMessages } from './injected.ts'
 import { effectiveState, groupOf, serverOf } from './tools.ts'
 import { isCompanionSectionName } from '../tool-guides.ts'
@@ -100,6 +100,8 @@ function sendJson(response: HttpResponse, status: number, value: unknown): void 
 
 export function createRoutes(deps: RoutesDeps): RoutesRuntime {
   const { ctx, store, kit, profiles, sources, sectionSources, translations, injected, note, diagnostics } = deps
+  // 预热准入子作用域:0.3.0 的 admit() 读 connection.authentication,首跳前就绪才不回落。
+  prepareFence(ctx)
   const catalog = createCatalog(ctx, note, sources)
 
   /**

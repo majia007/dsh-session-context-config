@@ -1,6 +1,7 @@
 import { GROUPS, SEARCH_TOOL_NAME } from './constants.ts'
 import { estimateTokens } from '../tokens.ts'
 import { firstSentence, groupOf, placehold, serverOf } from './tools.ts'
+import { readToolSchemas } from './tool-table.ts'
 import type { SourceIndex, ToolSource } from './sources.ts'
 import type { HostContext } from '../types.ts'
 
@@ -79,7 +80,7 @@ export function createCatalog(ctx: HostContext, note: (source: string, error: un
           // 必须作为方法调用：宿主实现内部要用 this.retain，解构成局部函数后 receiver 丢失。
           const lease = await registry.acquireScope(preset.id)
           try {
-            tools = (ctx.tools.schemas(lease.key) as Array<{ name?: unknown; description?: unknown; parameters?: unknown }>)
+            tools = (readToolSchemas(ctx.tools, lease.key) as Array<{ name?: unknown; description?: unknown; parameters?: unknown }>)
               .filter((schema) => schema.name !== SEARCH_TOOL_NAME)
               .map(toolEntry)
           } finally {

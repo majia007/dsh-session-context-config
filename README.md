@@ -12,7 +12,7 @@
 
 ## 安装
 
-要求 DSH `>=0.2.2-rc.1 <0.3.0`。
+要求 DSH `>=0.2.2-rc.1 <0.4.0`。
 
 桌面端 / Web：在「插件」页安装 `@jia-tools/dsh-session-context-config`，并确认该行已启用。
 
