@@ -110,7 +110,7 @@ Host 与 Client 的文件级清单在各模块文档的组件锚点表。
 |---|---|---|---|
 | 档位开关（如六个默认行为开关） | `ContextProfile` 字段 + `DEFAULT_PROFILES` 五个预设 + `normalizeProfile` 默认值 | `contract/types.ts` 的 `Profile` + `allOnProfile` + 对应卡片控件 | README 的档位字段说明 + `tests/defaults.test.mjs` |
 | 运行时上下文 | `CONTEXT_ORDER_NAMES`/`CONTEXT_ORDER_FALLBACK` 常量 + 关闭时的同名空影子与 assemble 过滤 | `CONTEXT_SWITCHES` 的中文名/说明 | — |
-| 系统段 | 无需登记（自动发现）；受保护段走专用开关；配套段（`tool:*` / `mcp:<server>` 及 `COMPANION_SECTION_MEMBERS` 里的段）强绑定来源状态，自动隐藏、不单独配置。新增「段名不带工具名」的配套段要登记进 `tool-guides.ts` 的成员表（漏登记由段来源检测与 `pnpm scan-sections` 提示） | 需要在面板命名时补 `SECTION_OPTIONS` 并标 `companion`（配套段列成只读行 + 绑定明细） | `tests/host.test.mjs` 的成员表、成员展开与名字口径用例 |
+| 系统段 | 无需登记（自动发现）；受保护段走专用开关；配套段（`tool:*` / `mcp:<server>` 及 `COMPANION_SECTION_MEMBERS` 里的段）强绑定来源状态，自动隐藏、不单独配置。**关段是「撤回」（保留条目、`text` 置空），不是从装配里删掉**——宿主把省略读作维持原状，删了撤不回已提交的段（见 Host 文档的坑）。新增「段名不带工具名」的配套段要登记进 `tool-guides.ts` 的成员表（漏登记由段来源检测与 `pnpm scan-sections` 提示） | 需要在面板命名时补 `SECTION_OPTIONS` 并标 `companion`（配套段列成只读行 + 绑定明细） | `tests/host.test.mjs` 的成员表、成员展开与名字口径用例；`tests/sections.test.mjs` 的撤回语义用例 |
 | 工具/组归类 | `constants.ts` 组表 + `known-tools.ts`（重跑 `pnpm gen-known-tools`） | `translations.ts` 中文说明 | `tests/defaults.test.mjs` 的组快照 |
 | 注入消息来源 | 自动发现（`injected.ts`）；无需登记 | 面板按 kind 自动补行 | — |
 
@@ -150,6 +150,7 @@ Host 与 Client 的文件级清单在各模块文档的组件锚点表。
 | `src/host/AGENTS.md` | Host 模块文档 | 改 Host 机制、排查宿主侧不生效时 |
 | `src/client/AGENTS.md` | Client 模块文档 | 改面板/chip/样式、走 UI 流程时 |
 | `docs/dsh-web-ui.md` | 知识笔记 + 事实速查（根 `_docs/dsh-web-ui.md` 的同步副本） | 改 UI、抄 DSH 样式、选槽位、查 token 与几何时 |
+| `docs/design-principles.md` | 设计理念与升级复核判据（只记「怎么决定」，不记代码） | DSH 升级后判定某项变化要不要跟、怎么跟；判「这个功能该不该由插件做」时 |
 
 ## 本文档维护规则
 
@@ -178,5 +179,5 @@ Host 与 Client 的文件级清单在各模块文档的组件锚点表。
 | 改控件几何 / 菜单结构 / 槽位用法 | 要 | `docs/dsh-web-ui.md`（权威源在根 `_docs/`，先改根再同步回本地副本） |
 | 新增/删除/改名文档（模块或 docs） | 要 | 根「模块索引」与「文档目录」双向改，grep 清死指针 |
 | 读到文档与代码矛盾 | 要 | 当场以代码为准修正，两侧同修 |
-| DSH 升级 | 要 | 机制类断言按 checkout 复核（基线 0.2.2-rc.5），同步本插件文档与 `docs/dsh-web-ui.md` |
+| DSH 升级 | 要 | 先按 `docs/design-principles.md` 的复核清单逐条判定「要不要跟、怎么跟」，再按判定结果复核机制类断言（基线 0.3.0-rc.1）、同步本插件文档与 `docs/dsh-web-ui.md` |
 | 拿不准 | 先核实再定 | 查代码 / DSH 源码 / 问用户；核实后仍无依据才不记 |
