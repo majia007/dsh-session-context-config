@@ -25,6 +25,20 @@ function tempDir(prefix) {
   return mkdtempSync(join(tmpdir(), prefix))
 }
 
+/**
+ * 真实 git 用例用宽松超时：600ms 是运行时探测的降级上限（不阻塞会话创建），
+ * 不是测试机启动 git 的预算——拿它当断言条件会让用例随机器负载变红。
+ */
+function realGit(args, cwd) {
+  return execFileSync('git', args, {
+    cwd,
+    timeout: 5000,
+    encoding: 'utf8',
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+}
+
 test('默认:六段全关、自定义文本为空;缺字段回落,非布尔/非字符串被忽略', () => {
   assert.deepEqual(normalizeBaseline(undefined), { ...BASELINE_DEFAULTS, customText: '' })
   assert.deepEqual(normalizeBaseline({ contract: false }), { ...BASELINE_DEFAULTS, contract: false, customText: '' })
@@ -57,15 +71,17 @@ test('契约覆盖六条要求，且不含本机路径或用户名', () => {
   assert.ok(!contract.includes(homedir()))
 })
 
-test('不可信文件规则含隔离目录、参数传路径、python -I 与 3.11 的 -P', () => {
+test('不可信文件规则含隔离目录、参数传路径、隔离模式读取，不写解释器版本细节', () => {
   const text = BASELINE_TEXT.untrustedFiles
   assert.match(text, /新空目录/)
   assert.match(text, /作为参数传给解释器/)
   assert.match(text, /python -I/)
-  assert.match(text, /早于 3\.11/)
-  assert.match(text, /-P/)
+  assert.match(text, /隔离模式/)
   assert.match(text, /json\.py/)
   assert.match(text, /不取代它/)
+  // 版本相关的具体选项会随发行版失真（-P 在旧版本直接报错），不写进规则。
+  assert.doesNotMatch(text, /早于 3\.11/)
+  assert.doesNotMatch(text, /-P/)
 })
 
 test('卡片回执只限制成功回执，失败仍要细节', () => {
@@ -184,12 +200,12 @@ test('真实 git 探测：仓库带分支与脏标记，普通目录判为 none'
   try {
     execFileSync('git', ['init', '-b', 'main'], { cwd: repo, stdio: 'ignore' })
     writeFileSync(join(repo, 'a.txt'), 'a', 'utf8')
-    const status = probeGit(repo)
+    const status = probeGit(repo, realGit)
     assert.equal(status.kind, 'repo')
     assert.equal(status.branch, 'main')
     // 全新仓库里 a.txt 是未跟踪文件；--untracked-files=no 不算脏，这里断言的是读取成功而非具体值
     assert.equal(typeof status.dirty, 'boolean')
-    assert.equal(probeGit(plain).kind, 'none')
+    assert.equal(probeGit(plain, realGit).kind, 'none')
   } finally {
     rmSync(repo, { recursive: true, force: true })
     rmSync(plain, { recursive: true, force: true })
@@ -252,14 +268,14 @@ test('未跟踪文件不计入脏，已跟踪文件改动计入', () => {
     writeFileSync(join(repo, 'tracked.txt'), 'a', 'utf8')
     execFileSync('git', ['add', 'tracked.txt'], { cwd: repo, stdio: 'ignore' })
     execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-m', 'add'], { cwd: repo, stdio: 'ignore' })
-    assert.equal(probeGit(repo).dirty, false)
+    assert.equal(probeGit(repo, realGit).dirty, false)
     clearGitCache()
     writeFileSync(join(repo, 'tracked.txt'), 'b', 'utf8')
-    assert.equal(probeGit(repo).dirty, true)
+    assert.equal(probeGit(repo, realGit).dirty, true)
     clearGitCache()
     execFileSync('git', ['checkout', '--', 'tracked.txt'], { cwd: repo, stdio: 'ignore' })
     writeFileSync(join(repo, 'untracked.txt'), 'c', 'utf8')
-    assert.equal(probeGit(repo).dirty, false)
+    assert.equal(probeGit(repo, realGit).dirty, false)
   } finally {
     rmSync(repo, { recursive: true, force: true })
   }
