@@ -3,8 +3,10 @@ import { createCatalog } from './catalog.ts'
 import { fenceRequest, prepareFence } from './connection-fence.ts'
 import { collectInjected, type InjectedChannel, type InjectedMessages } from './injected.ts'
 import { effectiveState, groupOf, serverOf, summaryFor, worthDeferring } from './tools.ts'
+import { isReservedTool } from '../tool-names.ts'
 import { isCompanionSectionName } from '../tool-guides.ts'
 import { mcpServerNames } from './mcp-servers.ts'
+import { exclusiveFromAssembly, personaIntervention } from './profiles.ts'
 import { lastUsedFor, messageOf, normalizeState, recordLastUsed, recordSession, statePath, type PluginState } from './state.ts'
 import type { StateStore } from './state-store.ts'
 import type { ProfileRuntime } from './profiles.ts'
@@ -68,6 +70,16 @@ interface PromptCatalog {
   /** 按档位分组:面板只展示当前选中档位自己的会话消息,不混并行会话。 */
   channelsByProfile: Record<string, Record<string, ChannelPreview>>
   observedChannelsByProfile: Record<string, InjectedChannel[]>
+  /**
+   * preset 键 → 该 preset 组合出「独占系统提示词」的段名(`complete: true`)。
+   * 键的取法与快照 `live[].preset` 一致(preset 名,拿不到时 `session:<id>`)。
+   */
+  exclusiveByPreset: Record<string, { section: string }>
+}
+
+/** preset 键:拿不到 preset 名时退回会话 id,与 `live[].preset` 同一口径。 */
+function presetKeyOf(preset: string | null, sessionId: string | null): string {
+  return preset ?? `session:${sessionId ?? ''}`
 }
 
 function readBody(request: HttpRequest): Promise<string> {
@@ -251,31 +263,40 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
 
   async function promptCatalog(): Promise<PromptCatalog> {
     const roots = ctx.agents.list().filter((candidate) => kit.isRootAgent(candidate))
-    if (roots.length === 0) return { sections: [], contexts: [], channelsByProfile: {}, observedChannelsByProfile: {} }
+    if (roots.length === 0) return { sections: [], contexts: [], channelsByProfile: {}, observedChannelsByProfile: {}, exclusiveByPreset: {} }
     const baseline = await promptBaseline()
     // 目录只需要「每种 preset 一份」:同一 preset 的插件集合相同,多开会话只是重复装配。
     // 选限制最少的那个会话,尽量让被别的档位影子成空串的段/上下文拿到真实正文。
     // 上限 8 份,避免用户开着几十个会话时每次打开面板都跑几十次装配。
     const limited = roots
-      .map((agent) => ({ agent, disabled: disabledCount(agent), preset: presetOf(agent) ?? `session:${kit.sessionIdOf(agent) ?? ''}` }))
+      .map((agent) => ({ agent, disabled: disabledCount(agent), preset: presetKeyOf(presetOf(agent), kit.sessionIdOf(agent)) }))
       .sort((left, right) => left.disabled - right.disabled)
-    const agents: AgentLike[] = []
+    const chosen: Array<{ agent: AgentLike; preset: string }> = []
     const presets = new Set<string>()
     for (const entry of limited) {
       if (presets.has(entry.preset)) continue
       presets.add(entry.preset)
-      agents.push(entry.agent)
-      if (agents.length >= 8) break
+      chosen.push({ agent: entry.agent, preset: entry.preset })
+      if (chosen.length >= 8) break
     }
     const sections = new Map<string, PromptEntryView>()
     const contexts = new Map<string, PromptEntryView>()
-    for (const agent of agents) {
+    const exclusiveByPreset: Record<string, { section: string }> = {}
+    for (const { agent, preset } of chosen) {
       try {
         const assembly = await ctx.systemPrompt.assemble({ agent, scope: agent, sccFullSections: true }) as {
           sections?: unknown[]
           contexts?: unknown[]
           variables?: Record<string, string | undefined>
         }
+        // 独占系统提示词(预设人设的 complete)只在「本插件接管之前」的装配里可见:看到就记进
+        // profiles 的探测缓存,已接管的会话下次快照也还能报出它(见 rememberExclusive)。
+        // 测试桩与旧运行时可能没有这两个方法,缺了就只报本次干跑看到的。
+        const detected = exclusiveFromAssembly(assembly)
+        if (typeof profiles.rememberExclusive === 'function') profiles.rememberExclusive(agent, detected)
+        const known = typeof profiles.exclusiveOf === 'function' ? profiles.exclusiveOf(agent) : undefined
+        const exclusive = known ?? detected
+        if (exclusive !== null && exclusive !== undefined) exclusiveByPreset[preset] = { section: exclusive.name }
         const variables = assembly.variables ?? {}
         const merge = (target: Map<string, PromptEntryView>, entries: unknown[] | undefined): void => {
           for (const entry of entries ?? []) {
@@ -322,7 +343,7 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
       }
       channelsByProfile[profileId] = channels
     }
-    return { sections: sectionRows, contexts: contextRows, channelsByProfile, observedChannelsByProfile }
+    return { sections: sectionRows, contexts: contextRows, channelsByProfile, observedChannelsByProfile, exclusiveByPreset }
   }
 
   async function snapshot(): Promise<Record<string, unknown>> {
@@ -334,6 +355,14 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
       const sessionId = kit.sessionIdOf(agent)
       const entry = sessionId ? profiles.applied.get(sessionId) : undefined
       const preset = presetOf(agent)
+      const profileId = entry?.profileId ?? (sessionId ? state.sessions[sessionId] : undefined) ?? null
+      // 预设独占系统提示词(`complete`)的会话:段开关在那里没有对象,面板要如实提示。
+      // 组装顺序:本 preset 的干跑装配(权威) > 该 agent 自己的探测缓存。
+      const exclusiveSection = prompt.exclusiveByPreset[presetKeyOf(preset, sessionId)]?.section
+        ?? profiles.exclusiveOf?.(agent)?.name
+        ?? null
+      // takeover = 当前档位已按同名普通段接管了独占提示词(独占语义消失、段开关重新生效)。
+      const appliedProfile = profileId !== null && profileId !== 'none' ? profiles.profileById?.(profileId) ?? null : null
       live.push({
         sessionId,
         preset,
@@ -344,6 +373,9 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
         deferred: entry?.plan?.deferred?.size ?? 0,
         hidden: entry?.plan?.hidden?.length ?? 0,
         loaded: profiles.loadedNamesOf(agent).size,
+        exclusive: exclusiveSection === null
+          ? null
+          : { section: exclusiveSection, takeover: appliedProfile !== null && personaIntervention(appliedProfile) },
       })
     }
     return {
@@ -400,13 +432,22 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
         total: schemas.length,
         hidden: [],
         deferred: [],
+        readonly: schemas.filter((schema) => isReservedTool(schema.name)).map((schema) => schema.name),
         visible: schemas.map((schema) => schema.name),
       }
     }
     const hidden: string[] = []
     const deferred: string[] = []
+    const readonly: string[] = []
     const visible: string[] = []
     for (const schema of schemas) {
+      // 宿主保留名(PTC 程序入口):档位对它们没有作用面,干跑也不许报成隐藏/延迟
+      // (planFor 同样跳过)。它确实一直可见,所以同时进 visible,另单列一份只读清单。
+      if (isReservedTool(schema.name)) {
+        readonly.push(schema.name)
+        visible.push(schema.name)
+        continue
+      }
       const stateOfTool = effectiveState(profile as ContextProfile, schema.name)
       if (stateOfTool === OFF) hidden.push(schema.name)
       else if (stateOfTool === DEFER) {
@@ -417,7 +458,7 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
         else visible.push(schema.name)
       } else visible.push(schema.name)
     }
-    return { ok: true, profileId, total: schemas.length, hidden, deferred, visible }
+    return { ok: true, profileId, total: schemas.length, hidden, deferred, readonly, visible }
   }
 
   const handleState: RouteHandler = async (request, response) => {
@@ -440,7 +481,7 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
         if (!sessionId) continue
         // 空白会话按所属工作区取默认档位(与 agent/created 同一口径)。
         const recorded = store.state.sessions[sessionId] ?? lastUsedFor(store.state, kit.cwdOf(agent))
-        profiles.applyTo(agent, recorded)
+        await profiles.applyTo(agent, recorded)
         recordSession(store.state, sessionId, recorded)
       }
       catalog.invalidate()
@@ -471,7 +512,9 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
             name: schema.name,
             group: groupOf(schema.name),
             server: serverOf(schema.name),
-            state: hidden.has(schema.name) ? OFF : deferred.has(schema.name) ? DEFER : ON,
+            // 保留名恒为 on:planFor 不会把它放进 hidden/deferred,面板据此渲染只读行。
+            state: isReservedTool(schema.name) ? ON : hidden.has(schema.name) ? OFF : deferred.has(schema.name) ? DEFER : ON,
+            readonly: isReservedTool(schema.name),
             loaded: loaded.has(schema.name),
           }))
         return sendJson(response, 200, {
@@ -503,7 +546,7 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
       // 一个工作区的选择不再影响其它工作区。拿不到 cwd 时只更新全局兜底。
       recordLastUsed(store.state, kit.cwdOf(agent), profileId)
       store.persistSoon()
-      if (agent) profiles.applyTo(agent, profileId)
+      if (agent) await profiles.applyTo(agent, profileId)
       sendJson(response, 200, { ok: true, snapshot: await snapshot() })
     } catch (error) {
       sendJson(response, 400, { ok: false, error: messageOf(error) })
@@ -575,6 +618,8 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
         count: tools.length,
         deferred: deferred.size,
         totals: { original: originalChars, placeholder: placeholderChars },
+        // 预设独占系统提示词时,装配里只剩那一段:面板/验收据此判断「段开关没有对象」。
+        exclusive: (exclusiveFromAssembly(assembly) ?? profiles.exclusiveOf?.(agent) ?? null)?.name ?? null,
         sections,
         contexts,
         refreshedContexts,

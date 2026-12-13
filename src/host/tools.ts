@@ -6,6 +6,7 @@
  * 完整 schema 由 tool_search 以工具结果的形式追加进历史。
  */
 import { DEFER, FORCE, GROUPS, OFF, ON, type ContextProfile } from './constants.ts'
+import { isReservedTool } from '../tool-names.ts'
 import { COMPANION_SECTION_MEMBERS, TOOL_GUIDE_GROUPS, TOOL_GUIDE_MEMBERS } from '../tool-guides.ts'
 import { estimateTokens } from '../tokens.ts'
 
@@ -37,6 +38,10 @@ export function serverOf(toolName: string): string | null {
  * 组只承载默认值,没有它就只能逐个把不要的工具写成 off。
  */
 export function effectiveState(profile: ContextProfile, toolName: string): string {
+  // 宿主保留名(PTC 程序入口)恒为「开启」:宿主拒绝注册/遮蔽它、也拒绝 restrict 点名,档位物理上
+  // 关不掉,所以这里不参与四态判定。配套段的成员判定走同一个函数——不早退的话,「其他」组一关,
+  // run_code 仍在请求里、讲它用法的 tools:ptc-only / tools:sdk 却被撤回(工具在、说明没了)。
+  if (isReservedTool(toolName)) return ON
   const group = groupOf(toolName)
   const server = serverOf(toolName)
   const groupState = profile.groups[group] ?? ON

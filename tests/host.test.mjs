@@ -162,11 +162,12 @@ test('配套段成员表：资源工具 / 子代理角色 / PTC / cua 按终态�
   // 第三方子代理角色目录:跟 subagent 族。
   assert.equal(hiddenCompanionSection({ ...base, groups: { delegation: 'off' } }, 'subagent-roles:catalog'), true)
   assert.equal(hiddenCompanionSection({ ...base, tools: { subagent: 'force' }, groups: { delegation: 'off' } }, 'subagent-roles:catalog'), false)
-  // PTC:run_code 是程序入口,按功能归 other 组(PTC 是执行方式不是功能);other 关即移除。
-  assert.equal(hiddenCompanionSection({ ...base, groups: { other: 'off' } }, 'tools:ptc-only'), true)
-  assert.equal(hiddenCompanionSection({ ...base, groups: { other: 'off' } }, 'tools:sdk'), true)
-  assert.equal(hiddenCompanionSection({ ...base, tools: { run_code: 'off' } }, 'tools:ptc-only'), true, '单独关 run_code 也移除')
-  assert.equal(hiddenCompanionSection({ ...base, tools: { run_code: 'defer' } }, 'tools:ptc-only'), false, '延迟不算关闭')
+  // PTC:run_code 是程序入口,按功能归 other 组;但它同时是宿主保留名——档位关不掉它
+  // (effectiveState 早退返回「开启」),所以 other 关掉、甚至把它记成 off/defer,引导段都不撤回:
+  // 工具还在请求里,讲它用法的段就不能先没。
+  assert.equal(hiddenCompanionSection({ ...base, groups: { other: 'off' } }, 'tools:ptc-only'), false)
+  assert.equal(hiddenCompanionSection({ ...base, groups: { other: 'off' } }, 'tools:sdk'), false)
+  assert.equal(hiddenCompanionSection({ ...base, tools: { run_code: 'off' } }, 'tools:ptc-only'), false, '保留名关不掉,段也不撤回')
   // cua 族两个名字都要关才移除(cua 与 cua_run_code 都落 other)。
   assert.equal(hiddenCompanionSection({ ...base, tools: { cua: 'off', cua_run_code: 'off' } }, 'computer-use:cua-driver-native'), true)
   assert.equal(hiddenCompanionSection({ ...base, tools: { cua: 'off' } }, 'computer-use:cua-driver-native'), false)

@@ -2,8 +2,11 @@
  * 「哪些会话套档位、套哪个」的回归。
  *
  * - 空白新会话:按 lastUsedId 套用并记录;
- * - fork(宿主 isSeeded):按**继承前缀**的日志指纹找回来源会话,继承它的档位——
- *   先扫活会话(零 I/O),再按最新优先回读有限条已结束会话的日志;
+ * - side 会话(宿主 fork 时在会话头写 `parentSession`):直接按会话头找到源会话、继承它的
+ *   档位,不扫活会话也不回读日志(零 I/O),也不依赖日志可读性;源会话没有档位记录时记
+ *   「不处理」,**不回落指纹**(会话头是权威身份);
+ * - 普通 fork(只有 isSeeded、会话头不写 parentSession):按**继承前缀**的日志指纹找回
+ *   来源会话,继承它的档位——先扫活会话(零 I/O),再按最新优先回读有限条已结束会话的日志;
  * - 不是 fork、或来源已不可读:显式记成「不处理」,绝不回落 lastUsedId(那会让 chip
  *   显示一个根本没生效的档位,实测 fork 后「完整」写着却一条延迟占位都没有)。
  */
@@ -117,7 +120,9 @@ function fakeHost() {
 /**
  * 假 agent:注册进宿主共享的 shadows(模拟本作用域影子),同时留档供断言。
  * events/inheritedEventCount/header 是 fork 认亲要读的会话面;reader 选读事件的公开方法
- * (真机两者都有,这里分别覆盖 eventAt 主路径与 snapshotEvents 回退路径)。
+ * (真机两者都有,这里覆盖 eventAt 主路径、snapshotEvents 回退路径,以及 reader: 'none'
+ * 两个接口都不给——用来钉住「会话头带 parentSession 时不依赖日志可读性」)。
+ * reads 记两个读接口的调用次数:带 parentSession 的快路径必须一次都不碰。
  */
 function fakeAgent(sessionId, host, options = {}) {
   const registerCalls = []
@@ -155,17 +160,21 @@ function fakeAgent(sessionId, host, options = {}) {
       getContextOrder: () => 0,
     },
   }
+  const reads = { eventAt: 0, snapshotEvents: 0 }
   const session = {
     id: sessionId,
     header: options.header ?? {},
     deriveMessages: () => [],
-    ...(options.reader === 'snapshot'
-      ? { snapshotEvents: () => events }
-      : { eventAt: (index) => events[index] }),
+    ...(options.reader === 'none'
+      ? {}
+      : options.reader === 'snapshot'
+        ? { snapshotEvents: () => { reads.snapshotEvents += 1; return events } }
+        : { eventAt: (index) => { reads.eventAt += 1; return events[index] } }),
     ...(options.inheritedEventCount === undefined ? {} : { inheritedEventCount: options.inheritedEventCount }),
   }
   return {
     agent: { id: sessionId, sessionId, session, ctx },
+    reads,
     registerCalls,
     live,
     restrictCalls,
@@ -223,6 +232,19 @@ function listenerOf(host) {
 function forkAgent(sessionId, host, options = {}) {
   return fakeAgent(sessionId, host, {
     header: { isSeeded: true, createdAt: 9000 },
+    inheritedEventCount: SOURCE_EVENTS.length,
+    events: [...SOURCE_EVENTS, ...OWN_EVENTS],
+    ...options,
+  })
+}
+
+/**
+ * side 会话:宿主的 fork() 在 `origin === 'side'` 时把来源写进新会话的会话头
+ * (`origin: 'side'` + `parentSession: <源会话 id>`),所以它不必按日志指纹猜来源。
+ */
+function sideAgent(sessionId, host, parentId, options = {}) {
+  return fakeAgent(sessionId, host, {
+    header: { isSeeded: true, createdAt: 9000, origin: 'side', parentSession: parentId },
     inheritedEventCount: SOURCE_EVENTS.length,
     events: [...SOURCE_EVENTS, ...OWN_EVENTS],
     ...options,
@@ -389,6 +411,123 @@ test('fork:认不出来源(或来源无记录)时显式记「不处理」,不回
     assert.equal(child.registerCalls.length, 0, '未套档位就不该注册延迟占位')
     assert.equal(child.restrictCalls.length, 0)
     await waitFor(() => recordedSessions(home)['s-fork'] === 'none')
+  })
+})
+
+test('side 会话按会话头 parentSession 直接继承,不扫活会话也不读日志', async () => {
+  await withHome({ lastUsedId: 'lean', profiles: FULL(), sessions: { 'src-live': 'full' } }, async (home) => {
+    const host = fakeHost()
+    host.state.definitions = [tool('plugin_manager'), tool('read')]
+    apply(host.ctx)
+
+    const source = fakeAgent('src-live', host, { header: { createdAt: 500 }, events: SOURCE_EVENTS })
+    const child = sideAgent('s-side', host, 'src-live')
+    let listCalls = 0
+    host.ctx.agents.list = () => {
+      listCalls += 1
+      return [source.agent, child.agent]
+    }
+    host.ctx.agents.turnBoundaryOf = () => ({ lastTurn: 3 })
+    await listenerOf(host)({ agent: child.agent })
+
+    // 继承的是来源的 full(devtools 延迟),不是 lastUsedId 的 lean。
+    assert.deepEqual(child.registerCalls.map((definition) => definition.name), ['plugin_manager'])
+    assert.equal(listCalls, 0, '会话头写着来源时不该扫活会话')
+    const logReads = child.reads.eventAt + child.reads.snapshotEvents
+      + source.reads.eventAt + source.reads.snapshotEvents
+    assert.equal(logReads, 0, '会话头写着来源时不该读任何日志(零 I/O 快路径)')
+    await waitFor(() => recordedSessions(home)['s-side'] === 'full')
+  })
+})
+
+test('side 会话的认亲不依赖日志可读性:eventAt 与 snapshotEvents 都没有也能继承', async () => {
+  await withHome({ lastUsedId: 'lean', profiles: FULL(), sessions: { 'src-live': 'full' } }, async (home) => {
+    const host = fakeHost()
+    host.state.definitions = [tool('plugin_manager'), tool('read')]
+    apply(host.ctx)
+
+    const source = fakeAgent('src-live', host, { header: { createdAt: 500 }, events: SOURCE_EVENTS })
+    // 宿主哪天把两个 deprecated 读接口移掉:parentSession 快路径照样认亲。
+    const child = sideAgent('s-side', host, 'src-live', { reader: 'none' })
+    host.ctx.agents.list = () => [source.agent, child.agent]
+    host.ctx.agents.turnBoundaryOf = () => ({ lastTurn: 3 })
+    await listenerOf(host)({ agent: child.agent })
+
+    assert.deepEqual(child.registerCalls.map((definition) => definition.name), ['plugin_manager'])
+    await waitFor(() => recordedSessions(home)['s-side'] === 'full')
+  })
+})
+
+test('parentSession 指向的会话没记录时记「不处理」,指纹能命中的干扰会话也不许继承', async () => {
+  await withHome({ lastUsedId: 'lean', profiles: FULL(), sessions: { 'src-decoy': 'full' } }, async (home) => {
+    const host = fakeHost()
+    host.state.definitions = [tool('plugin_manager'), tool('read')]
+    apply(host.ctx)
+
+    // 干扰会话:活着、有档位记录、日志前缀与子会话逐条相同——指纹路径会把它认成来源。
+    const decoy = fakeAgent('src-decoy', host, { header: { createdAt: 500 }, events: SOURCE_EVENTS })
+    // 会话头写的来源是另一条会话,本插件没有它的档位记录。
+    const child = sideAgent('s-side', host, 'src-gone')
+    host.ctx.agents.list = () => [decoy.agent, child.agent]
+    host.ctx.agents.turnBoundaryOf = () => ({ lastTurn: 3 })
+    await listenerOf(host)({ agent: child.agent })
+
+    assert.equal(child.registerCalls.length, 0, '会话头是权威身份:来源没记录就按不处理,不能按指纹认成干扰会话')
+    assert.equal(decoy.registerCalls.length, 0, '干扰会话不该被这次决策动到')
+    await waitFor(() => recordedSessions(home)['s-side'] === 'none')
+  })
+})
+
+test('没有 parentSession 的普通 fork 仍走指纹路径,且确实读日志', async () => {
+  await withHome({ lastUsedId: 'lean', profiles: FULL(), sessions: { 'src-live': 'full' } }, async (home) => {
+    const host = fakeHost()
+    host.state.definitions = [tool('plugin_manager'), tool('read')]
+    apply(host.ctx)
+
+    const source = fakeAgent('src-live', host, { header: { createdAt: 500 }, events: SOURCE_EVENTS })
+    const child = forkAgent('s-fork', host)
+    host.ctx.agents.list = () => [source.agent, child.agent]
+    host.ctx.agents.turnBoundaryOf = () => ({ lastTurn: 3 })
+    await listenerOf(host)({ agent: child.agent })
+
+    assert.deepEqual(child.registerCalls.map((definition) => definition.name), ['plugin_manager'])
+    assert.ok(child.reads.eventAt > 0, '没有 parentSession 时只能按指纹认亲,必然要读日志')
+    await waitFor(() => recordedSessions(home)['s-fork'] === 'full')
+  })
+})
+
+test('parentSession 指回自己时按「没有来源」处理:留诊断并回落指纹', async () => {
+  await withHome({ lastUsedId: 'lean', profiles: FULL(), sessions: { 'src-live': 'full' } }, async (home) => {
+    const host = fakeHost()
+    host.state.definitions = [tool('plugin_manager'), tool('read')]
+    apply(host.ctx)
+
+    const source = fakeAgent('src-live', host, { header: { createdAt: 500 }, events: SOURCE_EVENTS })
+    const child = forkAgent('s-fork', host, {
+      header: { isSeeded: true, createdAt: 9000, origin: 'side', parentSession: 's-fork' },
+    })
+    host.ctx.agents.list = () => [source.agent, child.agent]
+    host.ctx.agents.turnBoundaryOf = () => ({ lastTurn: 3 })
+
+    const warnings = []
+    const originalWarn = console.warn
+    console.warn = (...args) => { warnings.push(args.map((value) => String(value)).join(' ')) }
+    try {
+      await listenerOf(host)({ agent: child.agent })
+    } finally {
+      console.warn = originalWarn
+    }
+
+    assert.ok(
+      warnings.some((line) => line.includes('fork:parent-session')),
+      'parentSession 指回自己属异常构造,应留一条诊断',
+    )
+    assert.deepEqual(
+      child.registerCalls.map((definition) => definition.name),
+      ['plugin_manager'],
+      '按没有 parentSession 处理,指纹兜底照旧生效',
+    )
+    await waitFor(() => recordedSessions(home)['s-fork'] === 'full')
   })
 })
 

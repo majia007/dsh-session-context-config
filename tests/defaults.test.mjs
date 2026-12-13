@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { DEFAULT_PROFILES, DEFER, FORCE, LITE_PROMPT, MINIMAL_PROMPT, OFF, ON } from '../src/host/constants.ts'
+import { normalizeState } from '../src/host/state.ts'
 import { effectiveState, groupOf } from '../src/host/tools.ts'
 
 function profileById(id) {
@@ -164,17 +165,20 @@ test('默认预设：Lite / Zen 提示词只做工具路由，不复述工具用
   assert.doesNotMatch(LITE_PROMPT, /<tools>/)
 })
 
-test('默认预设：PTC 入口按功能归组（随 other，不单独成组）', () => {
+test('默认预设：PTC 入口按功能归组，但保留名恒开启（档位关不掉）', () => {
   // PTC 是「批量执行方式」而不是功能:run_code 无独立功能、cua_run_code 与 cua 同属
-  // Computer Use,三者都随 other 组的档位取值。
+  // Computer Use,都不单独成组。
   assert.equal(groupOf('run_code'), 'other')
   assert.equal(groupOf('cua_run_code'), 'other')
-  for (const id of ['minimal', 'zen', 'chat']) {
-    assert.equal(effectiveState(profileById(id), 'run_code'), OFF, `${id} 的 run_code 应关闭`)
-    assert.equal(effectiveState(profileById(id), 'cua_run_code'), OFF, `${id} 的 cua_run_code 应关闭`)
+  // run_code 是宿主保留名(不能注册/遮蔽/restrict 点名,见 src/tool-names.ts 的 RESERVED_TOOL_NAMES),
+  // 档位改不动它:终态恒「开启」。配套段判定也走同一个函数——不早退的话,「其他」组一关,
+  // 工具还在请求里、讲它用法的 tools:ptc-only / tools:sdk 却被撤回。
+  for (const id of ['full', 'lean', 'lite', 'minimal', 'zen', 'chat']) {
+    assert.equal(effectiveState(profileById(id), 'run_code'), ON, `${id} 的 run_code 恒开启`)
   }
-  for (const id of ['full', 'lean', 'lite']) {
-    assert.equal(effectiveState(profileById(id), 'run_code'), DEFER, `${id} 的 run_code 应延迟`)
+  // cua_run_code 不是保留名,照常随 other 组(极简 / Zen / Chat 关闭)。
+  for (const id of ['minimal', 'zen', 'chat']) {
+    assert.equal(effectiveState(profileById(id), 'cua_run_code'), OFF, `${id} 的 cua_run_code 应关闭`)
   }
 })
 
@@ -184,7 +188,8 @@ test('默认预设：Chat 连模式驱动段、技能目录与 PTC 一起关（�
   assert.equal(chat.sections['plan:policy'], false)
   assert.equal(chat.sections['plan:status'], false)
   assert.equal(chat.channels['skill-catalog'], OFF, '技能目录消息也要关')
-  assert.equal(effectiveState(chat, 'run_code'), OFF, 'PTC 入口随 other 组一起关')
+  // 例外只有宿主保留名:run_code 关不掉(见 effectiveState 的早退),「全关」不含它。
+  assert.equal(effectiveState(chat, 'run_code'), ON, 'PTC 入口是保留名,档位关不掉')
   // 已知上下文全关(配套段之外,上下文没有自动跟随机制)。
   for (const name of [
     'working-directory:current', 'sandbox:policy', 'approval:policy', 'subagent:identity',
@@ -193,6 +198,24 @@ test('默认预设：Chat 连模式驱动段、技能目录与 PTC 一起关（�
   ]) {
     assert.equal(chat.contexts[name], false, `${name} 应关闭`)
   }
+})
+
+test('ask 超时后的落地方式:只认 pending / auto,坏值读入即丢', () => {
+  const state = normalizeState({
+    version: 4,
+    profiles: [
+      { id: 'a', askUserTimeout: 30, askUserTimeoutMode: 'auto' },
+      // 坏值不能被当成某个模式去执行(既不能静默变成 auto,也不该拦住整个档位)。
+      { id: 'b', askUserTimeout: 30, askUserTimeoutMode: 'wait' },
+      // 永不超时(-1)也允许记模式:运行时不用它,来回切换开关时用户的选择不会丢。
+      { id: 'c', askUserTimeout: -1, askUserTimeoutMode: 'pending' },
+    ],
+  })
+  assert.equal(state.profiles[0].askUserTimeoutMode, 'auto')
+  assert.equal('askUserTimeoutMode' in state.profiles[1], false, '坏值不能落进档位')
+  assert.equal(state.profiles[1].askUserTimeout, 30, '同一条里的合法秒数照常保留')
+  assert.equal(state.profiles[2].askUserTimeoutMode, 'pending')
+  assert.equal(state.profiles[2].askUserTimeout, -1)
 })
 
 test('默认预设：行为改写开关按档位取值，不统一置否', () => {

@@ -23,6 +23,20 @@ export const SEARCH_TOOL_NAME = 'tool_search'
 export const ASK_TOOL_NAME = 'ask_user_question'
 
 /**
+ * `ask_user_question` 超时后的落地方式(只在 `askUserTimeout > 0` 时有意义;`-1` 永不超时用不到)。
+ *
+ * 两种模式的核心区别是**模型被告知的结论必须与界面上的真实状态一致**:
+ * - `pending`:超时只结束「这一回合的等待」,问题仍留在用户界面的可回答队列里(宿主
+ *   `userQuestions` 投影的 `continued`),用户之后回答会以一条 user 消息补进会话——模型也被
+ *   这样告知。宿主唯一的迟到答复入口 `answer()` 只认投影里的 `continued` 条目,状态与说法同源。
+ * - `auto`:超时后不留在队列,而是按题目自己的推荐项立刻结算(返回一个答案批次),投影随即把这次
+ *   调用移出可回答队列——卡片消失、之后也答不了,模型收到的结果用 `[auto]` 标记写明「这是推荐/
+ *   自动采用,不是用户的回答,问题已离开界面」。模型本来就知道自己给过哪些候选与推荐,这里只是把
+ *   它已经表达的推荐落实成结果,不另造内容。
+ */
+export type AskTimeoutMode = 'pending' | 'auto'
+
+/**
  * 部署人设的一个固定槽位(prefix 在 order 0,紧随 harness:identity;suffix 在 10200,
  * 整个提示词的末尾)。
  * - enabled=false:该槽位不发送(agent 作用域注册同名空影子)。
@@ -73,10 +87,15 @@ export interface ContextProfile {
   /**
    * `ask_user_question` 的档位改写(缺省 = 不介入,保持宿主 legacy 行为):
    * - `-1`:关闭超时,无限期等待;卡片仍带调用 id(断线后保留、草稿不丢、提交失败可见)。
-   * - `N > 0`:前台等待 N 秒,到点工具返回 pending(不是跳过),问题仍可回答。
+   * - `N > 0`:前台等待 N 秒,到点按 `askUserTimeoutMode` 落地。
    * 实现是 agent 作用域同名工具遮蔽,见 `host/ask-shadow.ts`;官方参数结构变化时整项自动停用。
    */
   askUserTimeout?: number
+  /**
+   * 超时后的落地方式:缺省 `pending`(问题留在界面、仍可回答);`auto` 按推荐项自动结算并让问题出队。
+   * 只对 `askUserTimeout > 0` 有意义,`-1` 永不超时。
+   */
+  askUserTimeoutMode?: AskTimeoutMode
   groups: Record<string, string>
   servers: Record<string, string>
   tools: Record<string, string>

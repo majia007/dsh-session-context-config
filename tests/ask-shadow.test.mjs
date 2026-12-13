@@ -1,17 +1,32 @@
 /**
  * ask_user_question 的档位改写:官方参数结构校验 + 遮蔽工具的注册与执行分支。
  *
- * 这里钉住三件事:
+ * 这里钉住四件事:
  * 1. 基线指纹与宿主 legacy 工具的真实参数结构一致(上游改契约会立刻体现为不兼容);
- * 2. 结构不匹配时 register 抛错(档位不注册遮蔽,面板据此停用控件);
- * 3. 两种等待分支的请求形状:关闭超时走 ask + wait.callId,N 秒走 askTimed。
+ * 2. 结构不匹配时 register 抛错(档位不注册遮蔽,面板据此停用控件);legacy 与 timed 两种基线都要认——
+ *    官方定义本身就是 timed 时同样合法;
+ * 3. 组装出的定义必须声明 `timeout`:宿主按它把该会话的 ask 判成 timed,不声明则超时返回 pending
+ *    后用户侧没有可回答的卡片(延迟档位的占位形态同样要带);
+ * 4. 两种等待分支的请求形状:关闭超时走 ask + wait.callId,N 秒走 askTimed。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { ASK_PARAMETER_EXPECTED, createAskShadowRuntime, parameterStructure } from '../src/host/ask-shadow.ts'
+import { ASK_PARAMETER_EXPECTED, AUTO_ANSWER_MARKER, TIMED_WAIT_PARAMETER, createAskShadowRuntime, parameterStructure } from '../src/host/ask-shadow.ts'
 import { OFFICIAL_PARAMETERS, officialDefinition } from './fixtures/ask-tool.mjs'
 import { assertHostOutputSchema } from './host-schema.mjs'
+
+/**
+ * 宿主 timed 版参数:结构同 checkout 的 `packages/interaction/tool-ask-user/src/timed.ts`
+ * (`defineTool` 编译后 = legacy 参数 + 一条可选 `timeout: integer`;说明文本不参与结构判定)。
+ */
+const TIMED_OFFICIAL_DESCRIPTION = 'Wait seconds for the entire batch (default 120); omit unless the user specifies a duration.'
+
+function timedParameters() {
+  const parameters = structuredClone(OFFICIAL_PARAMETERS)
+  parameters.properties[TIMED_WAIT_PARAMETER] = { type: 'integer', description: TIMED_OFFICIAL_DESCRIPTION }
+  return parameters
+}
 
 const kit = { isRootAgent: () => true, sessionIdOf: () => 'session-1' }
 
@@ -186,6 +201,65 @@ test('按秒等待(N):窗口内回答 → 返回答案批次', async () => {
   assert.deepEqual(value, { answers: [{ id: 'scope', selected: ['B'], custom: '补充' }] })
 })
 
+test('auto 模式:超时按推荐项结算成答案批次(问题出队,不再是 pending)', async () => {
+  const fake = makeContext()
+  const runtime = createAskShadowRuntime(fake.ctx, kit, () => {})
+  runtime.register(fake.agent, 30, true)
+  const value = await fake.shadow.registered[0].execute(
+    {
+      questions: [
+        // 模型按宿主约定把推荐项标 Recommended 并放在第二位:仍要按标注选,不按位置选。
+        { id: 'scope', question: '要哪个?', options: [{ label: '全量' }, { label: '增量 (Recommended)' }] },
+        // 没有标注就取第一项。
+        { id: 'order', question: '先做哪个?', options: [{ label: '甲' }, { label: '乙' }] },
+        // 没有候选选项:如实说明未作答,而不是假装用户选了。
+        { id: 'note', question: '补充说明?' },
+      ],
+    },
+    { agent: fake.agent, callId: 'call-auto' },
+  )
+  // 关键判据:返回 answers 批次而不是 pending。宿主投影只在 pending 时把调用记成「可回答」
+  // (continued),答案批次会立刻 settle 掉——卡片消失、answer() 之后也答不了。
+  assert.equal(value.pending, undefined)
+  assert.deepEqual(value.answers.map((answer) => [answer.id, answer.selected]), [
+    ['scope', ['增量 (Recommended)']],
+    ['order', ['甲']],
+    ['note', []],
+  ])
+  // 「这是自动采用的、不是用户回答」只能写在 custom 里(答案条目 schema 没有别的字段)。
+  assert.ok(value.answers.every((answer) => answer.custom.startsWith(AUTO_ANSWER_MARKER)))
+  assert.match(value.answers[0].custom, /not a user decision/)
+  assert.match(value.answers[0].custom, /will not be answered later/)
+  assert.match(value.answers[2].custom, /unanswered/)
+})
+
+test('auto 模式:等待窗口内用户已回答 → 仍返回真实答案(不覆盖用户的选择)', async () => {
+  const fake = makeContext({ questions: { askTimed: { answers: [{ id: 'scope', selected: ['全量'] }] } } })
+  const runtime = createAskShadowRuntime(fake.ctx, kit, () => {})
+  runtime.register(fake.agent, 30, true)
+  const value = await fake.shadow.registered[0].execute(
+    { questions: [{ id: 'scope', question: '要哪个?', options: [{ label: '全量' }, { label: '增量 (Recommended)' }] }] },
+    { agent: fake.agent, callId: 'call-auto-2' },
+  )
+  assert.deepEqual(value, { answers: [{ id: 'scope', selected: ['全量'] }] })
+})
+
+test('description:说法随超时模式走,模型才知道超时后还能不能回答', () => {
+  const fake = makeContext()
+  const runtime = createAskShadowRuntime(fake.ctx, kit, () => {})
+  const pending = runtime.compose(officialDefinition(), 30)
+  const auto = runtime.compose(officialDefinition(), 30, { autoAnswer: true })
+  const forever = runtime.compose(officialDefinition(), -1, { autoAnswer: true })
+  // pending:问题留在界面上仍可回答。
+  assert.match(pending.description, /remain answerable/)
+  assert.doesNotMatch(pending.description, /\[auto\]/)
+  // auto:讲清推荐项判定与 [auto] 标记,并说明问题之后不再被回答。
+  assert.match(auto.description, /\[auto\]/)
+  assert.match(auto.description, /will not be answered later/)
+  // 永不超时(-1):两种超时后的说法都不该出现。
+  assert.doesNotMatch(forever.description, /\[auto\]|remain answerable/)
+})
+
 test('compose:延迟形态 = 【延迟】摘要 + 骨架参数,执行仍是改写', async () => {
   const fake = makeContext()
   const runtime = createAskShadowRuntime(fake.ctx, kit, () => {})
@@ -250,4 +324,102 @@ test('compose:输出 schema 必须是注册表方言(required 只能是父节点
   assert.deepEqual(schema.oneOf[0].required, ['answers'])
   assert.deepEqual(schema.oneOf[1].required.slice().sort(), ['callId', 'message', 'pending'])
   assert.deepEqual(schema.oneOf[0].properties.answers.items.required, ['id', 'selected'])
+})
+
+test('组装出的定义声明 timeout(可选,integer),输出仍是两支注册表方言', () => {
+  const fake = makeContext()
+  const runtime = createAskShadowRuntime(fake.ctx, kit, () => {})
+  runtime.register(fake.agent, 60)
+  assert.equal(fake.shadow.registered.length, 1)
+  const shadow = fake.shadow.registered[0]
+
+  // 声明层 = 官方参数 + timeout:宿主按 timeout 是否存在判定该会话的 ask 是 timed,
+  // 不声明就不会进「可回答」投影(N 秒分支返回 pending 后用户侧没有卡片)。
+  const timeout = shadow.parameters.properties[TIMED_WAIT_PARAMETER]
+  assert.equal(timeout.type, 'integer')
+  assert.equal(typeof timeout.description, 'string')
+  // timeout 是可选参数,且必填必须是父对象的数组(属性级 required 布尔不是注册表方言)。
+  assert.deepEqual(shadow.parameters.required, ['questions'])
+  assert.equal(timeout.required, undefined)
+  // 官方参数结构一处不动。
+  assert.deepEqual(shadow.parameters.properties.questions, OFFICIAL_PARAMETERS.properties.questions)
+
+  // 输出仍是「答案批次 / pending」两支,字段与宿主 timed 定义一致,过宿主的方言门禁。
+  const schema = shadow.output.schema
+  assert.equal(schema.oneOf.length, 2)
+  assertHostOutputSchema(schema, 'shadow output')
+  assert.deepEqual(Object.keys(schema.oneOf[0].properties).sort(), ['answers'])
+  assert.deepEqual(Object.keys(schema.oneOf[1].properties).sort(), ['callId', 'message', 'pending'])
+  assert.deepEqual(schema.oneOf[1].properties.pending.enum, [true])
+})
+
+test('官方定义已是 timed(参数带 timeout):结构校验通过,组装不重复声明', () => {
+  const fake = makeContext({ definition: officialDefinition(timedParameters()) })
+  const runtime = createAskShadowRuntime(fake.ctx, kit, () => {})
+  assert.equal(runtime.status().reason, 'ok')
+  assert.equal(runtime.status().compatible, true)
+
+  // 同一条 compose:官方自己的说明原样保留,不被我们的说明覆盖、也不再加第二条。
+  runtime.register(fake.agent, 30)
+  assert.equal(fake.shadow.registered.length, 1)
+  const declared = fake.shadow.registered[0]
+  const timeout = declared.parameters.properties[TIMED_WAIT_PARAMETER]
+  assert.equal(timeout.type, 'integer')
+  assert.equal(timeout.description, TIMED_OFFICIAL_DESCRIPTION)
+  assert.deepEqual(declared.parameters.required, ['questions'])
+})
+
+test('结构真变了(两种基线都不匹配)→ 判 schema 并说明两种基线', () => {
+  // 官方参数多了一个基线里没有的必填属性。
+  const extraRequired = structuredClone(OFFICIAL_PARAMETERS)
+  extraRequired.properties.detail = { type: 'string' }
+  extraRequired.required.push('detail')
+  const changed = createAskShadowRuntime(
+    makeContext({ definition: officialDefinition(extraRequired) }).ctx,
+    kit,
+    () => {},
+  ).status()
+  assert.equal(changed.compatible, false)
+  assert.equal(changed.reason, 'schema')
+  assert.match(changed.message, /legacy \/ timed/)
+
+  // timed 的 timeout 是可选参数:上游把它写成必填同样属于结构变化。
+  const requiredTimeout = timedParameters()
+  requiredTimeout.required.push(TIMED_WAIT_PARAMETER)
+  const requiredState = createAskShadowRuntime(
+    makeContext({ definition: officialDefinition(requiredTimeout) }).ctx,
+    kit,
+    () => {},
+  ).status()
+  assert.equal(requiredState.reason, 'schema')
+})
+
+test('compose:延迟形态仍声明 timeout(骨架带类型),输出仍是两支', () => {
+  const fake = makeContext()
+  const runtime = createAskShadowRuntime(fake.ctx, kit, () => {})
+  const merged = runtime.compose(officialDefinition(), 20, { summary: '向用户提问' })
+  assert.match(merged.description, /^【延迟】/)
+  // 延迟档位同样要这条声明:否则超时返回 pending 后用户侧照样没有可回答的卡片。
+  const timeout = merged.parameters.properties[TIMED_WAIT_PARAMETER]
+  assert.equal(timeout.type, 'integer')
+  // 占位形态剥说明文本、只留类型(类型是调用契约的一部分,不能省)。
+  assert.equal(timeout.description, undefined)
+  assert.deepEqual(merged.parameters.required, ['questions'])
+  assert.equal(merged.output.schema.oneOf.length, 2)
+  assertHostOutputSchema(merged.output.schema, 'deferred output')
+})
+
+test('timeout 声明只给宿主投影用:execute 不读 args.timeout,等待仍按档位配置', async () => {
+  const fake = makeContext()
+  const runtime = createAskShadowRuntime(fake.ctx, kit, () => {})
+  runtime.register(fake.agent, 30)
+  const value = await fake.shadow.registered[0].execute(
+    // 模型即使填了 timeout 也不生效:用户配的等待不该被模型改写。
+    { [TIMED_WAIT_PARAMETER]: 1, questions: [{ id: 'scope', question: '要哪个?' }] },
+    { agent: fake.agent, callId: 'call-11' },
+  )
+  assert.equal(fake.calls.askTimed.length, 1)
+  assert.equal(fake.calls.askTimed[0].timeoutMs, 30_000)
+  assert.equal(fake.calls.askTimed[0].request.timeout, undefined)
+  assert.equal(value.pending, true)
 })

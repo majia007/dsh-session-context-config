@@ -23,7 +23,7 @@ const MESSAGES = [
   { role: 'assistant', source: { kind: 'model' }, content: [{ type: 'text', text: '模型回复' }] },
 ]
 
-function harness() {
+function harness({ extraSchemas = [], exclusive = null, appliedPlan = null, sessionProfile = 'full' } = {}) {
   const agent = {
     id: 's1',
     sessionId: 's1',
@@ -32,7 +32,7 @@ function harness() {
   }
   const state = defaultState()
   state.profiles = state.profiles.map((profile) => ({ ...profile }))
-  state.sessions = { s1: 'full' }
+  state.sessions = { s1: sessionProfile }
   const ctx = {
     agents: {
       list: () => [agent],
@@ -98,15 +98,20 @@ function harness() {
       },
       // tool_search 是自动注入的基础设施,干跑清单不列它。
       { name: 'tool_search' },
+      ...extraSchemas,
     ],
     definitionsOf: () => [],
     agentFor: () => agent,
   }
   const profiles = {
-    applied: new Map([['s1', { profileId: 'full' }]]),
+    applied: new Map([['s1', { profileId: sessionProfile, ...appliedPlan === null ? {} : { plan: appliedPlan } }]]),
     loadedNamesOf: () => new Set(),
     profileById: (id) => state.profiles.find((profile) => profile.id === id) ?? null,
-    applyTo: () => {},
+    applyTo: async () => {},
+    // 独占提示词的探测缓存(可选):不给时走「旧运行时/没探测过」的降级路径。
+    ...exclusive === null
+      ? {}
+      : { exclusiveOf: () => exclusive, rememberExclusive: () => {} },
   }
   const injected = createInjectedMessages()
   // 进程内观察到的、已被通道开关过滤掉的消息也要出现在清单里;按档位分桶。
@@ -388,4 +393,36 @@ test('切换档位按会话工作区记住默认档位', async () => {
   assert.equal(state.lastUsedByWorkspace[workspaceKey('D:/work/a')], 'lean')
   assert.equal(state.lastUsedId, 'lean')
   assert.equal(state.sessions.s1, 'lean')
+})
+
+test('session 状态与干跑预览:宿主保留名标 readonly,状态恒为开启', async () => {
+  const runCode = { name: 'run_code', description: 'PTC 程序入口。', parameters: { type: 'object', properties: {} } }
+  // applied 的 plan 里故意把 run_code 记成延迟:Host 必须按保留名覆盖成「开启」——
+  // 否则面板会显示「延迟」而它实际一直按完整定义注入(planFor 根本不延迟保留名)。
+  const { routes, agent } = harness({
+    extraSchemas: [runCode],
+    appliedPlan: { hidden: [], deferred: new Map([['run_code', 'PTC 程序入口']]), originals: new Map() },
+  })
+  const status = await sessionStatus(routes, 's1')
+  const entry = status.body.tools.find((tool) => tool.name === 'run_code')
+  assert.equal(entry?.readonly, true)
+  assert.equal(entry?.state, 'on')
+
+  const preview = routes.previewFor(agent, 'full')
+  // 完整档位把 other 组设为延迟:普通工具进延迟,保留名单列只读清单、仍在可见面里。
+  assert.deepEqual(preview.readonly, ['run_code'])
+  assert.equal(preview.deferred.includes('run_code'), false)
+  assert.equal(preview.visible.includes('run_code'), true)
+})
+
+test('snapshot:独占系统提示词的会话单独标记,已接管与未接管分开报', async () => {
+  const exclusive = { name: 'deployment:persona-prefix', text: '预设独占人设', interpolate: true, order: 0 }
+  // full 档位没动人设 → 独占仍生效:面板据此提示「段开关在这个会话里没有对象」。
+  const blocked = (await harness({ exclusive }).routes.snapshot()).live[0]
+  assert.deepEqual(blocked.exclusive, { section: 'deployment:persona-prefix', takeover: false })
+  // minimal 覆盖了人设 → 已接管,独占语义消失(原本被压制的段会全部回来)。
+  const taken = (await harness({ exclusive, sessionProfile: 'minimal' }).routes.snapshot()).live[0]
+  assert.deepEqual(taken.exclusive, { section: 'deployment:persona-prefix', takeover: true })
+  // 普通预设:没有独占段,不报(旧 Host 没有该字段时面板同样按「没有」处理)。
+  assert.equal((await harness().routes.snapshot()).live[0].exclusive, null)
 })

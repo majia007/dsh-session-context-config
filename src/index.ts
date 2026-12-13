@@ -147,7 +147,7 @@ export function apply(ctx: HostContext): void {
       if (!sessionId) return
       const recorded = store.state.sessions[sessionId]
       if (recorded) {
-        profiles.applyTo(agent, recorded)
+        await profiles.applyTo(agent, recorded)
         return
       }
       if (!kit.isBlank(agent)) {
@@ -161,7 +161,7 @@ export function apply(ctx: HostContext): void {
         const profileId = inherited === null
           ? 'none'
           : inherited === 'none' || profiles.profileById(inherited) !== null ? inherited : 'none'
-        profiles.applyTo(agent, profileId)
+        await profiles.applyTo(agent, profileId)
         recordSession(store.state, sessionId, profileId)
         store.persistSoon()
         return
@@ -169,7 +169,7 @@ export function apply(ctx: HostContext): void {
       // 新会话的默认档位按会话工作区取:该工作区没有记录时按「不处理」起步,
       // 不回落其它工作区的 lastUsedId(那会把在别的工作区选的档位带过来)。
       const initial = lastUsedFor(store.state, kit.cwdOf(agent))
-      profiles.applyTo(agent, initial)
+      await profiles.applyTo(agent, initial)
       recordSession(store.state, sessionId, initial)
       store.persistSoon()
     } catch (error) {
@@ -475,11 +475,12 @@ export function apply(ctx: HostContext): void {
   // global:true 与 assemble 过滤器同一套理由——post-execute 按 exec.agent 作用域派发。
   ctx.on('tools/post-execute', skillResultDedupe, { global: true })
 
-  // 按档位逐个过滤运行时上下文与系统段。agent 作用域里的同名非 required 空上下文
+  // 按档位逐个处理运行时上下文与系统段。agent 作用域里的同名非 required 空上下文
   // (host/profiles.ts)负责让 refreshContext 不把 required 段补回;工作目录服务
   // 会在 next() 之后写入真实 cwd,所以过滤器必须用 prepend 包在它外面。
-  // sections 过滤放在这里而不是注册同名空段:它同时覆盖工具/MCP/其他插件注册的任意段,
+  // sections 放在这里而不是注册同名空段:它同时覆盖工具/MCP/其他插件注册的任意段,
   // 且 refreshContext 不会重跑 sections,不需要 shadow 那份兜底。
+  // 另有一个关键差异:上下文用「删除」,段用「置空」——宿主对两者的落地语义不同,见下面的注释。
   // sccFullSections 是给面板列目录用的私有旁路:返回未过滤的完整段名单,不改请求路径。
   // ⚠️ global:true 必须带:assemble 走 scopeTarget(按 agent scope 过滤派发),普通
   // 监听器会被 Cordis 的 context filter 挡掉,单测直接调 listener 发现不了。
@@ -533,13 +534,28 @@ export function apply(ctx: HostContext): void {
     }
     if (disabledCtx.size === 0 && disabledSec.size === 0 && hiddenGuides.size === 0) return withFiles
     let changed = false
-    let sections = withFiles.sections
+    // 条目的完整面(撤回只改 text,退役通知看 retire),比宿主声明的 SectionLike 宽一点。
+    let sections: Array<{ name?: unknown; text?: unknown; retire?: unknown }> | undefined = withFiles.sections
     if ((disabledSec.size > 0 || hiddenGuides.size > 0) && Array.isArray(withFiles.sections)) {
-      sections = withFiles.sections.filter((entry) => {
-        const name = String(entry?.name)
-        return !disabledSec.has(name) && !hiddenGuides.has(name)
+      // **撤回语义**:保留条目、把 text 置空,而不是把段从数组里删掉。
+      //
+      // 宿主把 `system-prompt/assemble` 的返回值读作「本次装配里出现的段」:省略某段 = 维持原状
+      // (只写入未提交的新段与正文变化),所以删掉不会撤回已经提交进 system 消息的正文——
+      // 已开始的会话中途关段于是完全不生效。空文本才是撤回:宿主按「正文变了」提交一条
+      // `The earlier instructions from <段名> no longer apply.`。首次装配时这段本就没提交过,
+      // 空文本在 admission 里被跳过,不会平白多一行。
+      //
+      // 运行时上下文相反:快照是整体 supersede 的,删掉即生效(见下面的 contexts 过滤),
+      // 两者不能一起改。
+      sections = withFiles.sections.map((entry) => {
+        const name = String((entry as { name?: unknown } | null)?.name ?? '')
+        if (!disabledSec.has(name) && !hiddenGuides.has(name)) return entry
+        const record = entry as { text?: unknown; retire?: unknown } | null
+        // 已退役条目的 text 是退役通知本身,置空会把通知抹掉;原本就是空文本的不用动。
+        if (record?.retire === true || String(record?.text ?? '').length === 0) return entry
+        changed = true
+        return { ...(entry as object), text: '' }
       })
-      changed = sections.length !== withFiles.sections.length
     }
     let contexts = withFiles.contexts
     if (disabledCtx.size > 0 && Array.isArray(withFiles.contexts)) {
@@ -550,6 +566,8 @@ export function apply(ctx: HostContext): void {
   }) as unknown as (...args: never[]) => unknown, { prepend: true, global: true })
 
   // 插件重载后,已有会话的 restriction 会随旧 ctx 一起撤销,这里补一次。
+  // applyTo 现在是异步的(预设独占提示词要先干跑装配探测),启动补挂不阻塞 apply:
+  // 补挂失败只记诊断,不让一次失败拖垮插件装载。
   for (const agent of ctx.agents.list()) {
     try {
       environment.applyEnvironment(agent)
@@ -558,7 +576,9 @@ export function apply(ctx: HostContext): void {
       ensureChannelFilter(agent)
       const sessionId = kit.sessionIdOf(agent)
       const recorded = sessionId ? store.state.sessions[sessionId] : undefined
-      if (recorded) profiles.applyTo(agent, recorded)
+      if (recorded) {
+        void profiles.applyTo(agent, recorded).catch((error) => note('reapply', error))
+      }
     } catch (error) {
       note('reapply', error)
     }

@@ -1,5 +1,6 @@
 import { GROUPS, SEARCH_TOOL_NAME } from './constants.ts'
 import { definitionTokens, firstSentence, groupOf, placeholderTokens, serverOf, worthDeferring } from './tools.ts'
+import { isReservedTool } from '../tool-names.ts'
 import { readToolSchemas } from './tool-table.ts'
 import type { SourceIndex, ToolSource } from './sources.ts'
 import type { HostContext } from '../types.ts'
@@ -16,6 +17,8 @@ export interface CatalogTool {
   /** 延迟是否比完整定义省（省下的必须超过【延迟】标记成本）；false 时运行时按完整定义注入。 */
   deferWorthwhile: boolean
   modes: string[]
+  /** 宿主保留名（PTC 程序入口）：档位不能隐藏/延迟/遮蔽它，面板渲染成只读行 + 原因。 */
+  readonly: boolean
   /** 工具来源(谁注册的);解析不出时缺省,面板显示「未识别」。 */
   source?: ToolSource
 }
@@ -52,6 +55,8 @@ export function createCatalog(ctx: HostContext, note: (source: string, error: un
       deferTokens: placeholderTokens(definition, summary),
       // 运行时判定不值得延迟的工具按完整定义注入,面板不画「省到多少」的箭头。
       deferWorthwhile: worthDeferring(definition, summary),
+      // 宿主保留名(PTC 程序入口):档位面对它没有作用面,面板只读展示。
+      readonly: isReservedTool(name),
       modes: [],
     }
   }

@@ -217,6 +217,8 @@ function normalizeProfile(raw: unknown, index: number, legacyEnvironmentFactsOff
     autoContinueOnMaxTokens?: unknown
     /** ask_user_question 等待改写:-1 关闭超时,N>0 秒数;缺省=不介入。 */
     askUserTimeout?: unknown
+    /** 超时后的落地方式:'pending'(缺省,问题留可回答)/ 'auto'(按推荐项结算并出队)。 */
+    askUserTimeoutMode?: unknown
     /** 旧字段(语义相反):dedupeSkillInjection=true 表示不重复注入。 */
     dedupeSkillInjection?: unknown
     groups?: unknown
@@ -291,6 +293,10 @@ function normalizeProfile(raw: unknown, index: number, legacyEnvironmentFactsOff
       && (record.askUserTimeout === -1 || record.askUserTimeout >= 1)
       ? { askUserTimeout: record.askUserTimeout }
       : {}),
+    // 超时后的落地方式:只认这两个字面量;坏值读入即丢(按缺省 pending 处理),不拿它去改写执行分支。
+    ...(record?.askUserTimeoutMode === 'auto'
+      ? { askUserTimeoutMode: 'auto' as const }
+      : record?.askUserTimeoutMode === 'pending' ? { askUserTimeoutMode: 'pending' as const } : {}),
     groups: normalizeGroupStates(record?.groups),
     servers: normalizeGroupStates(record?.servers),
     tools,

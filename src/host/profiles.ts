@@ -3,6 +3,7 @@ import { createAskShadowRuntime, type AskToolStatus } from './ask-shadow.ts'
 import type { StateStore } from './state-store.ts'
 import type { SessionKit } from './sessions.ts'
 import { effectiveState, isDeferredPlaceholder, placehold, serverOf, summaryFor, groupOf, worthDeferring, type ToolDefinitionLike } from './tools.ts'
+import { isReservedTool } from '../tool-names.ts'
 import { detectShellTool } from './environment-facts.ts'
 import type { AgentLike, AgentContext, HostContext, ToolDefinition } from '../types.ts'
 
@@ -11,6 +12,59 @@ export interface ApplyPlan {
   hidden: string[]
   deferred: Map<string, string>
   originals: Map<string, ToolDefinitionLike>
+}
+
+/**
+ * 预设的独占系统提示词(宿主人设行的 `complete: true`)。
+ *
+ * 独占段在装配的 waterfall **之后**被宿主恢复成唯一的一段,所以插件注册的人设段会被整段压掉:
+ * 用户勾了「覆盖」却什么都没变,是标准的静默失效。接管方式是按**同名**在 agent 作用域注册一份
+ * 不带 `complete` 的普通段(就近作用域 + 同名覆盖),正文取用户覆盖文本、没覆盖时照抄预设原文。
+ */
+export interface ExclusivePrompt {
+  /** 独占段名(内置人设行是 `deployment:persona-prefix`)。 */
+  name: string
+  /** 预设原文(未渲染的模板;插值标记一并保留,接管时按原语义交给宿主)。 */
+  text: string
+  interpolate: boolean
+  order: number
+}
+
+/**
+ * 档位是否动了人设:关掉任一槽位、或勾了覆盖。
+ *
+ * 只有动了才需要处理独占段——没动时插件什么都不注册,独占照旧生效(面板提示段开关无对象即可)。
+ * 关闭也算「动」:同名的空影子本身就是一次接管,独占语义随之消失,原本被压制的段会全部回来,
+ * 这是覆盖的必然结果(见文档 §四),不做补偿。
+ */
+export function personaIntervention(profile: ContextProfile): boolean {
+  return [profile.prompt?.prefix, profile.prompt?.suffix]
+    .some((slot) => slot !== undefined && (slot.enabled === false || slot.override === true))
+}
+
+/**
+ * 从一次干跑装配里读出独占段(宿主把 `complete` 段在装配结果里原样标出)。
+ *
+ * 一定要用**去掉 complete 之前**的装配结果:一旦本插件注册了接管段,装配里就再也看不到这个标记。
+ * @param assembly - `system-prompt.assemble()` 的返回值。
+ * @returns 独占段的名称与原文;没有独占段时返回 null。
+ */
+export function exclusiveFromAssembly(assembly: unknown): ExclusivePrompt | null {
+  const sections = (assembly as { sections?: unknown } | null)?.sections
+  if (!Array.isArray(sections)) return null
+  for (const entry of sections) {
+    const record = entry as { name?: unknown; text?: unknown; complete?: unknown; interpolate?: unknown; order?: unknown } | null
+    if (record?.complete !== true) continue
+    const name = String(record.name ?? '')
+    if (!name) continue
+    return {
+      name,
+      text: String(record.text ?? ''),
+      interpolate: record.interpolate !== false,
+      order: typeof record.order === 'number' ? record.order : 0,
+    }
+  }
+  return null
 }
 
 export interface AppliedEntry {
@@ -34,7 +88,8 @@ interface DeferredRegistration {
 export interface ProfileRuntime {
   profileById(id: string): ContextProfile | null
   planFor(profile: ContextProfile, definitions: ToolDefinitionLike[], extraNames?: Iterable<string>, previousOriginals?: Map<string, ToolDefinitionLike>): ApplyPlan
-  applyTo(agent: AgentLike, profileId: string): ApplyPlan
+  /** 应用档位。**必须 await**:预设独占提示词的探测是异步的,提前返回会让接管段漏注册。 */
+  applyTo(agent: AgentLike, profileId: string): Promise<ApplyPlan>
   /** 工具表变化后的增量刷新:只动新增/消失的延迟工具与 hidden 面,未变化的保持原注册对象。 */
   refresh(agent: AgentLike): void
   release(agent: AgentLike): void
@@ -48,6 +103,13 @@ export interface ProfileRuntime {
   syncToolSearch(): void
   /** ask_user_question 改写的可用性(参数结构是否仍与基线一致);面板据此禁用控件。 */
   askStatus(): AskToolStatus
+  /**
+   * 该 agent 的独占提示词探测结果:`undefined` = 还没探测过,`null` = 确认没有独占段。
+   * 只有合成装配的路径(快照目录)会主动记,所以两种取值必须分开(见 `rememberExclusive`)。
+   */
+  exclusiveOf(agent: AgentLike): ExclusivePrompt | null | undefined
+  /** 记下快照干跑装配看到的独占段;已有的非空结果不会被 null 覆盖(接管后装配里看不到它)。 */
+  rememberExclusive(agent: AgentLike, value: ExclusivePrompt | null): void
   applied: Map<string, AppliedEntry>
   /** 正在执行 applyTo(重入守卫:tools/change 自己触发的变更不再回环处理)。 */
   readonly isApplying: boolean
@@ -97,9 +159,46 @@ function personaText(text: string, shellOf: (scope?: PersonaScope) => string | u
 export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: SessionKit, note: (source: string, error: unknown) => void): ProfileRuntime {
   const applied = new Map<string, AppliedEntry>()
   const loadedByAgent = new WeakMap<object, Set<string>>()
+  /** 独占提示词探测缓存:undefined = 没探测过,null = 确认没有独占段(见 exclusiveOf)。 */
+  const exclusiveByAgent = new WeakMap<object, ExclusivePrompt | null>()
   const ask = createAskShadowRuntime(ctx, kit, note)
   let toolSearchDispose: (() => void) | null = null
   let applying = 0
+  /** 插件已卸载:teardown 之后迟到的异步应用不得再往已释放的 agent 作用域注册东西。 */
+  let disposed = false
+
+  /**
+   * 干跑一次装配,读「该会话的系统提示词是否被预设独占」以及被独占那段的原文。
+   *
+   * 时机是关键:**必须在注册任何接管段之前探测**——接管一旦生效,装配里就看不到 `complete`
+   * 标记了。结果按 agent 缓存(独占来自预设组合,会话内不会变),所以后续切档位不再干跑。
+   * 装配失败时返回 null 并留诊断:退化成「没有独占段」(与改造前同一行为),不中断档位应用。
+   */
+  async function exclusivePrompt(agent: AgentLike): Promise<ExclusivePrompt | null> {
+    const key = agent as object
+    const cached = exclusiveByAgent.get(key)
+    if (cached !== undefined) return cached
+    let detected: ExclusivePrompt | null
+    try {
+      detected = exclusiveFromAssembly(await ctx.systemPrompt.assemble({ agent, scope: agent, sccFullSections: true }))
+    } catch (error) {
+      note('exclusive prompt', error)
+      return null
+    }
+    exclusiveByAgent.set(key, detected)
+    return detected
+  }
+
+  function exclusiveOf(agent: AgentLike): ExclusivePrompt | null | undefined {
+    return exclusiveByAgent.get(agent as object)
+  }
+
+  function rememberExclusive(agent: AgentLike, value: ExclusivePrompt | null): void {
+    const current = exclusiveByAgent.get(agent as object)
+    // 已经确认有独占段就不再被 null 覆盖:接管之后快照的干跑装配里看不到那个标记。
+    if (current !== undefined && (current !== null || value === null)) return
+    exclusiveByAgent.set(agent as object, value)
+  }
 
   /**
    * `{{shell}}` 的取值:可见工具里有 pwsh 取 pwsh、有 bash 取 bash;都没有时 undefined(占位符原样留)。
@@ -122,6 +221,10 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
     const deferred = new Map<string, string>()
     const originals = new Map<string, ToolDefinitionLike>()
     for (const name of names) {
+      // 宿主保留名(PTC 程序入口)不进档位作用面:它们既不能进 hidden(restrict 会整条抛错,
+      // 一次档位应用就此中断),也不能进 deferred(宿主禁止遮蔽)。详见 src/tool-names.ts 的
+      // RESERVED_TOOL_NAMES;面板把它们渲染成只读行。
+      if (isReservedTool(name)) continue
       const stateOfTool = effectiveState(profile, name)
       if (stateOfTool === OFF) {
         hidden.push(name)
@@ -200,7 +303,7 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
       return fallback
     }
     try {
-      return ask.compose(official, askTimeout, { summary })
+      return ask.compose(official, askTimeout, { summary, autoAnswer: profile?.askUserTimeoutMode === 'auto' })
     } catch (error) {
       note('ask shadow', error)
       return fallback
@@ -221,14 +324,26 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
     }
   }
 
-  function applyTo(agent: AgentLike, profileId: string): ApplyPlan {
+  /** 空计划:`applyTo` 在插件卸载后返回它(什么都不注册)。 */
+  function emptyPlan(): ApplyPlan {
+    return { hidden: [], deferred: new Map<string, string>(), originals: new Map<string, ToolDefinitionLike>() }
+  }
+
+  async function applyTo(agent: AgentLike, profileId: string): Promise<ApplyPlan> {
+    if (disposed) return emptyPlan()
     const sessionId = kit.sessionIdOf(agent)
     const previousOriginals = sessionId ? applied.get(sessionId)?.plan?.originals : undefined
+    const profile = profileId === 'none' ? null : profileById(profileId)
+    // 独占提示词的探测必须在 release 与接管段注册**之前**(见 exclusivePrompt),而且只有档位
+    // 动了人设时才付这次干跑。它在重入守卫之外 await:探测期间不持有 applying。
+    const exclusive = profile !== null && personaIntervention(profile) ? await exclusivePrompt(agent) : null
+    // 探测是这条路径上唯一的 await 点:teardown 可能正落在这段时间里,所以回来后必须再判一次
+    // (入口那次只挡「卸载之后才发起」的调用)。没有这道判断,注册会落到已 dispose 的作用域。
+    if (disposed) return emptyPlan()
     // 重入守卫必须先于 release:撤销注册会同步触发 tools/change,守卫之外会白排一次去抖重算。
     applying += 1
     try {
       release(agent, { quiet: true })
-      const profile = profileId === 'none' ? null : profileById(profileId)
       const agentCtx = agent.ctx
       if (!agentCtx) throw new Error('agent 没有可用的 ctx')
       const definitions = kit.definitionsOf(agent)
@@ -242,7 +357,13 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
       let hiddenDispose: (() => void) | null = null
 
       if (plan.hidden.length > 0) {
-        hiddenDispose = agentCtx.tools.restrict({ deny: plan.hidden }) as () => void
+        // 宿主可能随时新增「不可 deny」的保留名(见 src/tool-names.ts 的 RESERVED_TOOL_NAMES):
+        // 一次抛错不能让整次档位应用中断,降级成「不裁」并留诊断,其余工具/上下文照常落地。
+        try {
+          hiddenDispose = agentCtx.tools.restrict({ deny: plan.hidden }) as () => void
+        } catch (error) {
+          note('restrict', error)
+        }
       }
 
       // 延迟:在 agent 作用域重新注册一份瘦身定义,遮住继承来的完整定义。
@@ -268,7 +389,7 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
         const askTimeout = profile.askUserTimeout
         if (typeof askTimeout === 'number' && !plan.deferred.has(ASK_TOOL_NAME)) {
           try {
-            const dispose = ask.register(agent, askTimeout)
+            const dispose = ask.register(agent, askTimeout, profile.askUserTimeoutMode === 'auto')
             if (typeof dispose === 'function') disposers.push(dispose)
           } catch (error) {
             note('ask shadow', error)
@@ -278,20 +399,60 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
         // - enabled=false:该槽位注册空影子 = 不发送;
         // - enabled=true 且 override:用 text(空文本 = 不发送该槽位);
         // - enabled=true 且不覆盖:不注册,沿用部署的 personaPrefix / personaSuffix。
+        //
+        // **预设独占系统提示词**(人设行的 `complete: true`)时另有一条规则:独占段在 waterfall
+        // 之后被恢复成唯一一段,不接管的话插件注册的人设段整段被压掉——「勾了覆盖却没反应」。
+        // - 档位没动人设 → 照上面的规则(什么都不注册),独占照旧生效;面板提示段开关无对象。
+        // - 档位动了人设 → 接管:按同名注册不带 complete 的普通段。接管对象恰好是某个槽位时,
+        //   即使该槽位「沿用部署」也要一并接管(正文照抄预设原文),否则另一个槽位的覆盖仍不生效;
+        //   代价是被压制的段全部回来,面板如实提示,不做补偿。
         const personaSlots = [
           { config: profile.prompt?.prefix, name: PERSONA_SECTION, orderName: PERSONA_ORDER_NAME },
           { config: profile.prompt?.suffix, name: PERSONA_SUFFIX_SECTION, orderName: PERSONA_SUFFIX_ORDER_NAME },
         ]
+        let tookOver = false
         for (const slot of personaSlots) {
           const config = slot.config
           if (!config) continue
           const enabled = config.enabled !== false
-          if (enabled && !config.override) continue
+          const takesOver = exclusive !== null && exclusive.name === slot.name
+          if (takesOver) tookOver = true
+          const overrides = enabled && config.override
+          // 不覆盖、不关闭、也不是接管对象的槽位:不注册,沿用部署文本。
+          if (!overrides && enabled && !takesOver) continue
+          const order = takesOver && exclusive !== null
+            ? exclusive.order
+            : agentCtx.systemPrompt.getSectionOrder(slot.orderName)
+          if (overrides) {
+            disposers.push(agentCtx.systemPrompt.section({
+              name: slot.name,
+              order,
+              text: personaText(config.text, shellOf),
+              interpolate: false,
+            }) as () => void)
+            continue
+          }
+          if (!enabled) {
+            // 关掉的槽位:空影子 = 不发送。接管对象被关掉时,独占语义随之消失(见 personaIntervention)。
+            disposers.push(agentCtx.systemPrompt.section({ name: slot.name, order, text: '', interpolate: false }) as () => void)
+            continue
+          }
+          // 接管独占段:照抄预设原文、去掉 complete;插值语义沿用预设(模板变量照旧交给宿主)。
           disposers.push(agentCtx.systemPrompt.section({
             name: slot.name,
-            order: agentCtx.systemPrompt.getSectionOrder(slot.orderName),
-            text: enabled ? personaText(config.text, shellOf) : '',
-            interpolate: false,
+            order,
+            text: exclusive?.text ?? '',
+            interpolate: exclusive?.interpolate ?? true,
+          }) as () => void)
+        }
+        // 独占段的段名不在这两个人设槽位里(宿主未来换了独占段的实现):同样按同名接管,
+        // 正文照抄预设原文,否则用户的人设覆盖与段开关全部没有对象。
+        if (exclusive !== null && !tookOver) {
+          disposers.push(agentCtx.systemPrompt.section({
+            name: exclusive.name,
+            order: exclusive.order,
+            text: exclusive.text,
+            interpolate: exclusive.interpolate,
           }) as () => void)
         }
         for (const [name, enabled] of Object.entries(profile.contexts ?? {})) {
@@ -386,6 +547,8 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
    * 再下一步自愈)。工具表变化只影响新增/消失的名字,增量 diff 就够了。
    */
   function refresh(agent: AgentLike): void {
+    // tools/change 的去抖回调可能在 teardown 之后才到:已卸载就不再往已释放的作用域注册。
+    if (disposed) return
     const sessionId = kit.sessionIdOf(agent)
     const entry = sessionId ? applied.get(sessionId) : undefined
     if (!entry) return
@@ -591,6 +754,7 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
   }
 
   function dispose(): void {
+    disposed = true
     if (toolSearchDispose) {
       toolSearchDispose()
       toolSearchDispose = null
@@ -618,6 +782,8 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
     searchTool,
     syncToolSearch,
     askStatus: ask.status,
+    exclusiveOf,
+    rememberExclusive,
     applied,
     get isApplying() {
       return applying > 0

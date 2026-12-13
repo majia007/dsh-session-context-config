@@ -1,19 +1,27 @@
 /**
- * fork 会话的档位继承。
+ * fork / 分叉会话的档位继承。
  *
- * 宿主 fork 出来的是**全新会话**:id 是新 UUID,会话头只有 `isSeeded: true`,连
- * `parentSession` 都不写(session-controller 的 fork 只传 `{ cwd, isSeeded, agentPreset }`),
- * 所以「来源是哪个会话」只能按日志内容认:比对**继承前缀**——前 `inheritedEventCount`
- * 个事件的 `seq|type|time`。每个事件的时间戳独立打点,整段逐条相等只可能来自拷贝
- * (实测:一个 143 事件的 fork 前缀在本地全部会话日志里唯一命中它的源会话)。
+ * 宿主 fork 出来的是**全新会话**(id 是新 UUID),「来源是哪个会话」有两条信号,权威性不同:
  *
- * 查找分两级:
- * 1. 活会话:内存里按 `eventAt` 比对,零 I/O——fork 的源通常还开着,这是主路径;
- * 2. 已结束的来源:按 `sessionQuery.listSessions()` 的最新优先顺序回读有限条会话日志
- *    (数量与时长都有上限);拿不到目录时退回「本插件记录过的最新会话」。
+ * 1. **会话头 `parentSession`(权威身份)**:side 会话由 `session-controller` 的 fork()
+ *    写 `origin: 'side'` + `parentSession: <源会话 id>`;rewind 子会话也写来源 id(core 的
+ *    `SessionHeader.parentSession`)。有它就直接读源会话的档位记录,不扫活会话、不回读日志。
+ *    **源会话没有档位记录时返回 null(由调用方记成「不处理」),不回落指纹**:会话头是权威
+ *    的身份来源,而指纹在源会话是 side-of-side、源会话已结束、日志被压缩改写等情形下可能
+ *    命中别的会话,回落就会继承错档位。这条路径也不依赖日志可读性(不看 `isSeeded`、不碰
+ *    `eventAt` / `snapshotEvents`),宿主哪天把这两个 deprecated 接口移掉,认亲照旧。
  *
- * 找不到来源、或来源自己也没有档位记录时返回 null,由调用方记成「不处理」——不拿
- * lastUsedId 去猜(那会把「新会话的默认档位」冒充成「继承来的档位」)。
+ * 2. **继承前缀的日志指纹(兜底)**:桌面 UI 的普通 fork 只写
+ *    `{ cwd, isSeeded, agentPreset }`,**不写** `parentSession`,所以只能按日志内容认:
+ *    比对前 `inheritedEventCount` 个事件的 `seq|type|time`。每个事件的时间戳独立打点,
+ *    整段逐条相等只可能来自拷贝(实测:一个 143 事件的 fork 前缀在本地全部会话日志里
+ *    唯一命中它的源会话)。查找分两级:
+ *    - 活会话:内存里按 `eventAt` 比对,零 I/O——fork 的源通常还开着,这是主路径;
+ *    - 已结束的来源:按 `sessionQuery.listSessions()` 的最新优先顺序回读有限条会话日志
+ *      (数量与时长都有上限);拿不到目录时退回「本插件记录过的最新会话」。
+ *
+ * 两条路都找不到来源、或来源自己也没有档位记录时返回 null,由调用方记成「不处理」——
+ * 不拿 lastUsedId 去猜(那会把「新会话的默认档位」冒充成「继承来的档位」)。
  */
 import type { AgentLike, HostContext } from '../types.ts'
 import type { SessionKit } from './sessions.ts'
@@ -117,9 +125,25 @@ export interface ForkInheritance {
 export function createForkInheritance(deps: ForkInheritanceDeps): ForkInheritance {
   const { ctx, kit } = deps
 
+  /**
+   * 会话头里宿主写下的来源会话 id。side 会话与会话头带来源的 rewind 子会话会写它,
+   * 普通 fork 不写。非字符串、空白、指回自己一律按「没有来源」处理——最后一种属异常构造,
+   * 留一条诊断后退化到指纹兜底(总比把一个会话认成自己的来源好)。
+   * 不按 `origin` 过滤:历史版本的普通 fork 也可能留下来源 id,它记的同样是真来源。
+   */
+  function parentSessionOf(session: SessionReader | null, selfId: string | null): string | null {
+    const raw = session?.header?.parentSession
+    const id = typeof raw === 'string' ? raw.trim() : ''
+    if (id.length === 0) return null
+    if (selfId !== null && id === selfId) {
+      deps.note('fork:parent-session', new Error(`会话头的 parentSession 指回本会话(${id}),按无来源处理,改走指纹兜底`))
+      return null
+    }
+    return id
+  }
+
   /** 子会话的继承前缀指纹;不是 seeded 会话或拿不到日志时返回 null。 */
-  function inheritedPrefix(agent: AgentLike): { keys: string[]; cutTime: number | null } | null {
-    const session = kit.sessionOf(agent) as SessionReader | null
+  function inheritedPrefix(session: SessionReader | null): { keys: string[]; cutTime: number | null } | null {
     if (!session || session.header?.isSeeded !== true) return null
     const cut = typeof session.inheritedEventCount === 'number' ? session.inheritedEventCount : 0
     if (!Number.isSafeInteger(cut) || cut < MIN_INHERITED_EVENTS) return null
@@ -221,11 +245,19 @@ export function createForkInheritance(deps: ForkInheritanceDeps): ForkInheritanc
   }
 
   async function inheritedProfile(agent: AgentLike): Promise<string | null> {
-    const prefix = inheritedPrefix(agent)
-    if (!prefix) return null
+    const session = kit.sessionOf(agent) as SessionReader | null
     const selfId = kit.sessionIdOf(agent)
 
-    // 1) 活会话:内存比对,零 I/O。
+    // 0) 会话头写着来源(side / rewind):权威身份,零 I/O。来源没有档位记录就到此为止,
+    //    不回落指纹——理由见文件头。
+    const parentId = parentSessionOf(session, selfId)
+    if (parentId !== null) return deps.recordedProfile(parentId)
+
+    // 1) 普通 fork(会话头不写 parentSession):只能按继承前缀认亲。
+    const prefix = inheritedPrefix(session)
+    if (!prefix) return null
+
+    // 2) 活会话:内存比对,零 I/O。
     const liveMatches: Array<{ createdAt: number; profileId: string }> = []
     for (const other of ctx.agents.list()) {
       const id = kit.sessionIdOf(other)
@@ -242,7 +274,7 @@ export function createForkInheritance(deps: ForkInheritanceDeps): ForkInheritanc
       return liveMatches[0].profileId
     }
 
-    // 2) 已结束的来源:按最新优先回读有限条会话日志。
+    // 3) 已结束的来源:按最新优先回读有限条会话日志。
     const query = ctx.get('sessionQuery') as SessionQueryPort | undefined
     if (!query) return null
     const started = Date.now()

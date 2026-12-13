@@ -14,6 +14,16 @@ import { apply } from '../src/index.ts'
 import { DEFAULT_PROFILES, ENVIRONMENT_CONTEXT } from '../src/host/constants.ts'
 import { normalizeState } from '../src/host/state.ts'
 
+/**
+ * 装配结果里**实际会注入**的段。
+ *
+ * 段关闭与配套段隐藏走的是**撤回语义**:条目留在数组里、`text` 置空——宿主把「装配里没出现的段」
+ * 读作「维持原状」,删掉不会撤回已经提交进 system 消息的正文;空文本才会提交
+ * `The earlier instructions from X no longer apply.`。所以断言「某段被关掉」只能看正文是否为空,
+ * 不能再数名字——名字一定还在。
+ */
+const injected = (assembly) => (assembly?.sections ?? []).filter((section) => String(section?.text ?? '').length > 0)
+
 function fakeHost({ schemas = [], servers = [], schemasUnavailable = false } = {}) {
   const events = new Map()
   const ctx = {
@@ -164,7 +174,7 @@ test('人设槽位:旧扁平 prompt 迁到 prefix,suffix 默认沿用', () => {
   ])
 })
 
-test('装配过滤:关掉的段被移除,人设/附加规则受保护,sccFullSections 旁路', async () => {
+test('装配过滤:关掉的段被撤回(条目保留、正文置空),人设/附加规则受保护,sccFullSections 旁路', async () => {
   const home = mkdtempSync(join(tmpdir(), 'scc-sections-'))
   writeFileSync(join(home, 'session-context-config.json'), JSON.stringify({
     version: 3,
@@ -228,11 +238,17 @@ test('装配过滤:关掉的段被移除,人设/附加规则受保护,sccFullSec
       contexts: [{ name: 'working-directory:current', text: 'cwd' }],
     }
     const filtered = await hook.listener(assembly, { agent }, async () => assembly)
+    // 撤回语义:所有条目都保留(删条目不会撤回已提交的段),被关掉的段只是正文置空。
     // deployment:persona-prefix 的 false 在归一化时被剪掉(人设走专用开关);
-    // tool:read 因为 read 工具本身被隐藏而自动移除,tool:write 仍保留;
-    // mcp:demo 因为该 server 在档位里关闭而移除,mcp:other(未配置=开启)保留;
-    // team:policy 因为协作组关闭(四个 team_task_* 全隐藏)而移除。
-    assert.deepEqual(filtered.sections.map((section) => section.name), [
+    // tool:read 因为 read 工具本身被隐藏而撤回,tool:write 仍保留;
+    // mcp:demo 因为该 server 在档位里关闭而撤回,mcp:other(未配置=开启)保留;
+    // team:policy 因为协作组关闭(四个 team_task_* 全隐藏)而撤回。
+    assert.deepEqual(
+      filtered.sections.map((section) => section.name),
+      assembly.sections.map((section) => section.name),
+      '段条目必须保留:宿主的语义是「省略 = 维持原状」,删条目撤不回已提交的段',
+    )
+    assert.deepEqual(injected(filtered).map((section) => section.name), [
       'deployment:persona-prefix',
       'session-context-config:contract',
       'tool:write',
@@ -248,7 +264,25 @@ test('装配过滤:关掉的段被移除,人设/附加规则受保护,sccFullSec
   }
 })
 
-test('Chat 档位：已知段与配套段全部移除，已知上下文全部关闭', async () => {
+test('撤回不碰退役条目:已退役条目的 text 是退役通知本身,不能被置空', async () => {
+  // 宿主对已被 disposing 的注册会给出 { retire: true, text: 通知 }(例如插件卸载后
+  // 「The earlier instructions from X no longer apply.」)。这一条是通知而不是正文:
+  // 撤回逻辑把它一并置空,通知就丢了,模型会以为旧指令仍然生效。
+  const { agent, events } = await applyWithProfile({ sections: { 'plugin:retired': false } })
+  const hook = events.get('system-prompt/assemble')?.[0]
+  const notice = 'The earlier instructions from plugin:retired no longer apply.'
+  const assembly = {
+    sections: [
+      { name: 'plugin:retired', text: notice, retire: true },
+      { name: 'harness:identity', text: 'identity' },
+    ],
+    contexts: [],
+  }
+  const filtered = await hook.listener(assembly, { agent }, async () => assembly)
+  assert.equal(filtered.sections.find((section) => section.name === 'plugin:retired')?.text, notice)
+})
+
+test('Chat 档位：已知段与配套段的正文全部撤回，已知上下文全部关闭', async () => {
   const chat = DEFAULT_PROFILES.find((entry) => entry.id === 'chat')
   assert.ok(chat, '缺少 chat 预设')
   // 前缀成员(browser-use 的 stagehand_*)按可见工具名判定;这里给一个该族工具,
@@ -276,7 +310,14 @@ test('Chat 档位：已知段与配套段全部移除，已知上下文全部关
     contexts: contextNames.map((name) => ({ name, text: `${name} 正文` })),
   }
   const filtered = await hook.listener(assembly, { agent }, async () => assembly)
-  assert.deepEqual(filtered.sections, [], 'Chat 档位下不应剩下任何已知段')
+  // 段走撤回语义:条目都还在(删条目撤不回已提交的段);除 PTC 引导段以外,一个非空正文都不剩 = 全关。
+  // PTC 是唯一例外:它的成员 run_code 是宿主保留名、档位关不掉(见 effectiveState 的早退),
+  // 工具还在请求里,讲它用法的段就必须保留。
+  const kept = injected(filtered).map((section) => section.name)
+  assert.deepEqual(kept.filter((name) => name !== 'tools:ptc-only' && name !== 'tools:sdk'), [], 'Chat 档位下不应剩下其它注入正文')
+  assert.deepEqual(kept.filter((name) => name === 'tools:ptc-only' || name === 'tools:sdk').sort(), ['tools:ptc-only', 'tools:sdk'], 'PTC 引导段随保留名恒在')
+  assert.equal(filtered.sections.length, assembly.sections.length, '段条目应保留(撤回语义),不是删除')
+  // 上下文相反:快照整体 supersede,删掉即生效,所以这里是真的删。
   assert.deepEqual(filtered.contexts, [], 'Chat 档位下不应剩下任何已知上下文')
 })
 
@@ -330,29 +371,29 @@ test('裸 server 名段：旧状态残留的 sections 键不再生效，只跟 s
   const on = await applyWithProfile({ sections: { linear: false, 'harness:identity': false } }, { servers })
   const onHook = on.events.get('system-prompt/assemble')?.[0]
   const kept = await onHook.listener(assembly, { agent: on.agent }, async () => assembly)
-  // server 开着:残留键被忽略、段保留;普通段的开关照常生效。
-  assert.deepEqual(kept.sections.map((section) => section.name), ['linear'])
+  // server 开着:残留键被忽略、段保留;普通段的开关照常生效(撤回 = 正文置空)。
+  assert.deepEqual(injected(kept).map((section) => section.name), ['linear'])
 
-  // server 关闭:linear 段仍由配套段规则移除,普通段照常保留。
+  // server 关闭:linear 段仍由配套段规则撤回,普通段照常保留。
   const off = await applyWithProfile({ sections: {}, servers: { linear: 'off' } }, { servers })
   const offHook = off.events.get('system-prompt/assemble')?.[0]
   const hidden = await offHook.listener(assembly, { agent: off.agent }, async () => assembly)
-  assert.deepEqual(hidden.sections.map((section) => section.name), ['harness:identity'])
+  assert.deepEqual(injected(hidden).map((section) => section.name), ['harness:identity'])
 })
 
-test('前缀成员：整族工具被隐藏时移除引导段，工具名单拿不到时保守保留', async () => {
+test('前缀成员：整族工具被隐藏时撤回引导段，工具名单拿不到时保守保留', async () => {
   const section = { name: 'browser-use:stagehand-native', text: 'stagehand guidance' }
   const assembly = { sections: [section], contexts: [] }
   const run = async (overrides, hostOptions) => {
     const { events, agent } = await applyWithProfile(overrides, hostOptions)
     const hook = events.get('system-prompt/assemble')?.[0]
     const filtered = await hook.listener(assembly, { agent }, async () => assembly)
-    return filtered.sections.map((entry) => entry.name)
+    return injected(filtered).map((entry) => entry.name)
   }
   // 工具开着(在可见名单里、终态为开启)→ 保留。
   assert.deepEqual(await run({}, { schemas: [{ name: 'stagehand_click' }] }), ['browser-use:stagehand-native'])
   // 整族被隐藏:被隐藏的工具不进宿主的可见名单,而这段正文是静态常量、不会自己变空 →
-  // 可见名单里一个 stagehand_* 都没有就必须移除,否则就是「工具关了、正文还在」。
+  // 可见名单里一个 stagehand_* 都没有就必须撤回,否则就是「工具关了、正文还在」。
   assert.deepEqual(await run({ tools: { stagehand_click: 'off' } }, { schemas: [] }), [])
   // 宿主查询面不可用(拿不到名单):分不清「没装载」与「全隐藏」,保守保留。
   assert.deepEqual(await run({ tools: { stagehand_click: 'off' } }, { schemasUnavailable: true }), ['browser-use:stagehand-native'])
@@ -521,7 +562,7 @@ test('{{shell}} 跟随会话的 shell 工具:bash 环境取 bash,没有 shell �
   assert.equal(none[0].text({}), 'Use {{shell}}.')
 })
 
-test('工具引导强绑定工具组:terminal 隐藏时 pwsh/jobs 段自动移除,read 保留', async () => {
+test('工具引导强绑定工具组:terminal 隐藏时 pwsh/jobs 段自动撤回,read 保留', async () => {
   const { agent, events } = await applyWithProfile({ groups: { terminal: 'off' } })
   const hook = events.get('system-prompt/assemble')?.[0]
   assert.ok(hook, '没有注册 system-prompt/assemble 过滤器')
@@ -534,7 +575,9 @@ test('工具引导强绑定工具组:terminal 隐藏时 pwsh/jobs 段自动移�
     contexts: [],
   }
   const filtered = await hook.listener(assembly, { agent }, async () => assembly)
-  assert.deepEqual(filtered.sections.map((section) => section.name), ['tool:read'])
+  // terminal 组隐藏 → 两段撤回(正文置空),read 的引导段保留。撤回不是删除,条目仍在。
+  assert.deepEqual(injected(filtered).map((section) => section.name), ['tool:read'])
+  assert.deepEqual(filtered.sections.map((section) => section.name), ['tool:pwsh', 'tool:jobs', 'tool:read'])
 })
 
 test('关闭根代理身份上下文:注册同名空影子,order 取 SUBAGENT_DELEGATION', async () => {
