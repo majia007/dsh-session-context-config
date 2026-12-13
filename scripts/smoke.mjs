@@ -356,6 +356,9 @@ console.log('\n[panel] 卡片折叠')
 const storedPrefs = () => JSON.parse(win.localStorage.getItem('dsh-session-context-config:panel-prefs') ?? '{}')
 const allCards = () => [...panel.querySelectorAll('.cp-msgCard')]
 const cardToggle = (card) => card?.querySelector('button.cp-msgToggle')
+/** 折叠是否真的生效看计算样式:hidden 属性会被作者样式的 display 盖过(Safari/Chrome 同),
+ *  只断言 `.hidden === true` 在真机上可能「箭头收起、正文还摊着」。 */
+const displayOf = (element) => (element ? win.getComputedStyle(element).display : null)
 check('六张消息/配置卡的卡头都带折叠箭头按钮', allCards().length === 6
   && allCards().every((card) => cardToggle(card)?.getAttribute('aria-expanded') === 'true'), String(allCards().length))
 check('折叠按钮用 aria-controls 指向本卡正文', allCards().every((card) => {
@@ -368,11 +371,13 @@ await click(systemCard?.querySelector('.cp-msgNote'))
 check('点卡头（说明文字）即收起：只留卡头、正文隐藏', systemCard?.getAttribute('data-open') === '0'
   && cardToggle(systemCard)?.getAttribute('aria-expanded') === 'false'
   && systemCard?.querySelector('.cp-msgBody')?.hidden === true)
+check('收起后正文按 display:none 真正消失', displayOf(systemCard?.querySelector('.cp-msgBody')) === 'none', String(displayOf(systemCard?.querySelector('.cp-msgBody'))))
 check('收起状态记进本地显示偏好（不写档位）', storedPrefs()['card:系统提示词'] === false, JSON.stringify(storedPrefs()))
 await click(cardToggle(systemCard))
 check('再点箭头展开并同步偏好', systemCard?.getAttribute('data-open') === '1'
   && systemCard?.querySelector('.cp-msgBody')?.hidden === false
   && storedPrefs()['card:系统提示词'] === true, JSON.stringify(storedPrefs()))
+check('展开后正文重新可见', displayOf(systemCard?.querySelector('.cp-msgBody')) !== 'none', String(displayOf(systemCard?.querySelector('.cp-msgBody'))))
 
 const segmentRows = () => [...(systemCard?.querySelectorAll('.cp-segment') ?? [])]
 const rowByText = (text) => segmentRows().find((row) => row.querySelector('.cp-segmentLabel')?.textContent?.includes(text))
@@ -616,10 +621,12 @@ check('点组卡头收起：只留卡头、组内工具行隐藏', filesCard()?.
   && filesCard()?.querySelector('.cp-groupBody')?.hidden === true
   && filesCard()?.querySelector('.cp-groupBody .cp-tool') !== null
   && storedPrefs()['group:files'] === false, JSON.stringify(storedPrefs()))
+check('收起后组卡正文按 display:none 真正消失', displayOf(filesCard()?.querySelector('.cp-groupBody')) === 'none', String(displayOf(filesCard()?.querySelector('.cp-groupBody'))))
 await click(filesCard()?.querySelector('.cp-groupName'))
 check('再点组卡头展开并同步偏好', filesCard()?.getAttribute('data-open') === '1'
   && filesCard()?.querySelector('.cp-groupBody')?.hidden === false
   && storedPrefs()['group:files'] === true, JSON.stringify(storedPrefs()))
+check('展开后组卡正文重新可见', displayOf(filesCard()?.querySelector('.cp-groupBody')) !== 'none', String(displayOf(filesCard()?.querySelector('.cp-groupBody'))))
 const mcpCard = [...panel.querySelectorAll('.cp-card')].find((card) => card.querySelector('.cp-groupName')?.textContent === 'MCP')
 const mcpRowNames = [...(mcpCard?.querySelectorAll('.cp-tool') ?? [])].map((row) => row.querySelector('.cp-nm')?.textContent)
 check(

@@ -297,6 +297,14 @@
   display: block;
 }
 
+/* 折叠容器用 hidden 收起时,必须显式关掉 display:上面那条 `.groupBody{display:block}`
+   是作者样式,优先级高于 UA 的 `[hidden]{display:none}`,只靠 hidden 属性在真实浏览器里
+   完全不起作用(症状:点卡头箭头转了、正文还摊着)。消息卡正文一并兜住,两处同一口径。 */
+.msgBody[hidden],
+.groupBody[hidden] {
+  display: none;
+}
+
 .groupName {
   font-size: var(--cp-fs-13, 13px);
   font-weight: 600;
