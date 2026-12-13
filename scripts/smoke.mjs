@@ -719,10 +719,19 @@ await typeSeconds('300')
 check('开启后秒数可修改并保存，开关保持开启', askRow()?.querySelector('.cp-askMeta')?.textContent === '300 秒后返回 pending'
   && askRow()?.querySelector('.cp-askSeconds')?.value === '300' && behaviorSwitches()[4]?.checked === true,
 askRow()?.querySelector('.cp-askMeta')?.textContent)
+// 超时后的落地方式:只有填了秒数才有意义(留空 = 永不超时);缺省「等待用户」= 宿主 timed 工具原语义。
+const askModeRow = () => askRow()?.querySelector('[data-ask-mode]')
+const askModeTab = (text) => [...(askModeRow()?.querySelectorAll('[role="tab"]') ?? [])].find((tab) => tab.textContent === text)
+check('填了秒数才出现「超时后」选择，缺省「等待用户」',
+  askModeRow()?.getAttribute('data-ask-mode') === 'pending' && askModeTab('等待用户')?.getAttribute('aria-selected') === 'true')
+await click(askModeTab('采用推荐项'))
+check('选「采用推荐项」后状态文案跟着变', askRow()?.querySelector('.cp-askMeta')?.textContent === '300 秒后采用推荐项',
+  askRow()?.querySelector('.cp-askMeta')?.textContent)
 await typeSeconds('')
 check('清空秒数 = 不设期限，开关仍开启', askRow()?.querySelector('.cp-askMeta')?.textContent === '不会超时，断线可恢复'
   && askRow()?.querySelector('.cp-askSeconds')?.value === '' && behaviorSwitches()[4]?.checked === true,
 askRow()?.querySelector('.cp-askMeta')?.textContent)
+check('永不超时时「超时后」选择隐藏（没有超时后可言）', askModeRow() === null)
 await click(behaviorCard()?.querySelectorAll('.cp-segmentLabel')[0])
 check('打开第一项后开关与 aria-checked 同步', behaviorSwitches()[0]?.checked === true && behaviorSwitches()[0]?.getAttribute('aria-checked') === 'true')
 

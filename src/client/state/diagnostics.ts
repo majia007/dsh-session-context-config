@@ -14,8 +14,12 @@ const FATAL_MESSAGE = /unsupported JSON schema|UNSUPPORTED_SCHEMA|is already reg
 /** 来源命中这些前缀即视为致命:`defer:*` 是延迟占位注册,`register` 是工具注册。 */
 const FATAL_SOURCE_PREFIXES = ['defer', 'register']
 
-/** 来源精确等于这些即视为致命:改写注册与重装载补。 */
-const FATAL_SOURCES = ['ask shadow', 'reapply']
+/**
+ * 来源精确等于这些即视为致命:改写注册、重装载补,以及两处「降级但不中断」的兜底——
+ * `restrict` 降级成「不裁」意味着该档位的关闭开关全部失效,`exclusive prompt` 探测失败意味着
+ * 人设覆盖会被预设独占段压掉。两者都只留在诊断里,不上抬就等于静默失效。
+ */
+const FATAL_SOURCES = ['ask shadow', 'reapply', 'restrict', 'exclusive prompt']
 
 /**
  * 从诊断数组里挑出致命项(去重后的「来源: 消息」文本)。

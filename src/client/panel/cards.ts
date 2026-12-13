@@ -1,5 +1,6 @@
 /** 配置页卡片:ConfigCard 统一卡头(可折叠),按最终请求里的消息分卡;system 卡内每段单独开关。 */
 import { createElement as h, Fragment, useId, useState, type ReactElement, type ReactNode } from 'react'
+import { SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives'
 import { BASELINE_SECTIONS, BASELINE_SECTION_NAME, BASELINE_TEXT } from '../../baseline.ts'
 import { estimateTokens } from '../../tokens.ts'
 import { COMPANION_SECTION_MEMBERS, expandCompanionMembers, isCompanionSectionName } from '../../tool-guides.ts'
@@ -9,6 +10,7 @@ import { stateTag } from './group-cards.ts'
 import { DEFAULT_BASELINE } from './draft.ts'
 import { readPref, writePref } from './prefs.ts'
 import {
+  ASK_TIMEOUT_MODES,
   CONTEXT_SWITCHES,
   KNOWN_CHANNEL_IDS,
   KNOWN_CHANNEL_SOURCES,
@@ -404,7 +406,7 @@ function companionMembers(name: string, tools: CatalogTool[]): string[] {
   return tools.filter((tool) => tool.server === name).map((tool) => tool.name)
 }
 
-export function SystemMessageCard({ profile, patch, patchBaseline, sections, tools, mcpServers }: {
+export function SystemMessageCard({ profile, patch, patchBaseline, sections, tools, mcpServers, exclusive }: {
   profile: Profile
   patch: Patch
   patchBaseline(key: string, value: boolean | string): void
@@ -412,6 +414,12 @@ export function SystemMessageCard({ profile, patch, patchBaseline, sections, too
   tools?: CatalogTool[]
   /** 宿主已配置/已注册的 MCP server 名;旧快照缺省时退回按工具目录的 server 字段推断。 */
   mcpServers?: string[]
+  /**
+   * 本档位下「系统提示词被预设独占」的会话(快照 `live[].exclusive`)。
+   * `takeover` 为 true = 本档位已按同名普通段接管,独占语义消失;为 false = 独占仍生效,
+   * 段开关在那些会话里没有对象——面板必须说出来,不能让开关看起来能用其实没用。
+   */
+  exclusive?: Array<{ section: string; takeover: boolean }>
 }): ReactElement {
   const disabled = new Set(
     Object.entries(profile.sections ?? {})
@@ -437,6 +445,30 @@ export function SystemMessageCard({ profile, patch, patchBaseline, sections, too
   const autoCount = options.filter((option) => option.companion === true).length
   const [showAuto, setShowAuto] = useState(() => readPref(AUTO_PREF, true))
   const rows = showAuto ? options : options.filter((option) => option.companion !== true)
+
+  // 预设独占系统提示词的会话提示。独占段在装配的 waterfall 之后被宿主恢复成唯一一段,
+  // 段开关在那些会话里没有对象;能改变它的只有人设覆盖(接管后原本被压制的段会全部回来)。
+  // 两种状态分别提示:未接管 = 开关无效的原因;已接管 = 代价(哪些段回来了)。
+  const exclusiveRows = exclusive ?? []
+  const exclusiveBlocked = [...new Set(exclusiveRows.filter((entry) => !entry.takeover).map((entry) => entry.section))]
+  const exclusiveTaken = [...new Set(exclusiveRows.filter((entry) => entry.takeover).map((entry) => entry.section))]
+  const exclusiveNotes: ReactElement[] = []
+  if (exclusiveBlocked.length > 0) {
+    exclusiveNotes.push(h(
+      'p',
+      { className: styles.hint, 'data-kind': 'exclusive-blocked' },
+      h('span', { className: styles.segmentWarn }, '预设独占系统提示词：'),
+      `本档位下的会话只发送 ${exclusiveBlocked.join('、')} 这一段，下面的段开关在它里面没有对象。勾选人设「覆盖部署文本」会接管它——接管后独占语义消失，原本被压制的段全部恢复。`,
+    ))
+  }
+  if (exclusiveTaken.length > 0) {
+    exclusiveNotes.push(h(
+      'p',
+      { className: styles.hint, 'data-kind': 'exclusive-takeover' },
+      h('span', { className: styles.segmentWarn }, '已接管预设独占的系统提示词：'),
+      `${exclusiveTaken.join('、')} 已按普通段发送（不带 complete）。被独占压制的段因此全部恢复；把人设两个槽位都恢复为「沿用部署」即可回到独占。`,
+    ))
+  }
 
   const sectionRows = rows.map((option) => {
     if (option.persona !== undefined) {
@@ -536,6 +568,7 @@ export function SystemMessageCard({ profile, patch, patchBaseline, sections, too
             },
           }),
     },
+    ...exclusiveNotes,
     ...sectionRows,
     h(SectionHeading, {
       title: '额外注入',
@@ -801,13 +834,17 @@ export function DefaultBehaviorCard({ profile, patch, askUser }: { profile: Prof
   const askBlocked = askUser?.reason === 'schema'
   const askActive = askTimeout !== undefined
   const secondsValue = askTimeout !== undefined && askTimeout > 0 ? String(askTimeout) : ''
+  // 超时后的落地方式:只有「接管 + 填了秒数」才有意义(留空 = -1 永不超时,没有超时后可言)。
+  // 缺省 pending = 宿主 timed 工具原本的语义(问题留在界面上仍可回答)。
+  const askMode = profile.askUserTimeoutMode === 'auto' ? 'auto' : 'pending'
+  const askTimed = askActive && secondsValue !== ''
   // 右上角写实际生效的等待效果。只有本插件自己接管的两档能写死(实现就是如此);
   // 「不介入」时宿主怎么等待由版本与那行 loader 配置决定(legacy 阻塞 / timed 按行配置超时),
   // 所以这里只陈述「宿主原样」,不推断会不会超时。
   const askEffect = !askActive
     ? '不介入，宿主原样'
     : secondsValue
-      ? `${secondsValue} 秒后返回 pending`
+      ? `${secondsValue} 秒后${askMode === 'auto' ? '采用推荐项' : '返回 pending'}`
       : '不会超时，断线可恢复'
   return h(
     ConfigCard,
@@ -886,7 +923,7 @@ export function DefaultBehaviorCard({ profile, patch, askUser }: { profile: Prof
         ),
         h('span', { className: styles.askMeta }, askEffect),
       ),
-      h('p', { className: styles.askDesc }, '开启后由本插件接管等待：卡片带调用 id，断线重连后仍是同一张卡、草稿不丢、提交失败可见，工具调用行也能重新打开面板。在下方秒数框里填等待时间，到点工具返回 pending（不是跳过），问题仍可回答；留空则不设期限、不会超时。关闭则保持宿主原样。'),
+      h('p', { className: styles.askDesc }, '开启后由本插件接管等待：卡片带调用 id，断线重连后仍是同一张卡、草稿不丢、提交失败可见，工具调用行也能重新打开面板。在下方秒数框里填等待时间，超时按下面的方式落地：「等待用户」返回 pending（不是跳过），问题留在界面上仍可回答，用户之后补的答案会作为一条消息进入会话；「采用推荐项」按题目推荐的选项直接结算，结果里写明这是自动采用的，问题随即从界面消失、之后不能再回答。留空则不设期限、不会超时。关闭则保持宿主原样。'),
       h(
         'div',
         { className: styles.askSecondsRow },
@@ -912,6 +949,23 @@ export function DefaultBehaviorCard({ profile, patch, askUser }: { profile: Prof
         }),
         h('span', { className: styles.askSecondsUnit }, '秒'),
       ),
+      askTimed
+        ? h(
+            'div',
+            { className: styles.askSecondsRow, 'data-ask-mode': askMode },
+            h('span', { className: styles.askSecondsLabel }, '超时后'),
+            h(SegmentedControl, {
+              id: 'scc-ask-timeout-mode',
+              value: askMode,
+              options: ASK_TIMEOUT_MODES,
+              onChange: (next: string) => patch((target) => {
+                target.askUserTimeoutMode = next === 'auto' ? 'auto' : 'pending'
+              }),
+              label: 'ask_user_question 超时后的处理',
+              disabled: askBlocked,
+            }),
+          )
+        : null,
       askUser === undefined || askUser.reason === 'ok'
         ? null
         : h('p', { className: askBlocked ? styles.askWarn : styles.askHint }, askBlocked

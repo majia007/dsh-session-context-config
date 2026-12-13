@@ -771,7 +771,19 @@ export function ConfigPanel(props: { closePanel?: () => void }): ReactElement {
 
       h(DefaultBehaviorCard, { profile, patch, askUser: snapshot.askUser }),
 
-      h(SystemMessageCard, { profile, patch, patchBaseline, sections: snapshot.sections ?? [], tools: snapshot.tools ?? [], mcpServers: snapshot.mcpServers ?? [] }),
+      h(SystemMessageCard, {
+        profile,
+        patch,
+        patchBaseline,
+        sections: snapshot.sections ?? [],
+        tools: snapshot.tools ?? [],
+        mcpServers: snapshot.mcpServers ?? [],
+        // 本档位下「系统提示词被预设独占」的会话:段开关在那里没有对象,只有人设覆盖能接管。
+        // 只看使用当前档位的会话——别的档位是否接管与这张草稿无关。
+        exclusive: (snapshot.live ?? []).flatMap((item) => item.profileId === profile.id && item.exclusive
+          ? [{ section: item.exclusive.section, takeover: item.exclusive.takeover }]
+          : []),
+      }),
 
       h(SnapshotCard, { profile, patch, contexts: snapshot.contexts ?? [] }),
 

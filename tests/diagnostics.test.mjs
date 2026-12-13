@@ -33,6 +33,16 @@ test('普通诊断不上抬,空/坏形状安全跳过', () => {
   assert.deepEqual(fatalDiagnostics(undefined), [])
 })
 
+test('降级为「不裁 / 不接管」的兜底也要上抬(否则开关静默失效)', () => {
+  const degraded = fatalDiagnostics([
+    { source: 'restrict', message: 'tools.restrict() cannot name reserved PTC program entry "run_code"; restrict the tools programs call instead' },
+    { source: 'exclusive prompt', message: 'systemPrompt.assemble failed' },
+  ])
+  assert.equal(degraded.length, 2, '两处兜底都代表「面板上看着生效、实际没落地」')
+  assert.match(degraded[0], /^restrict: /)
+  assert.match(degraded[1], /^exclusive prompt: /)
+})
+
 test('同一条诊断只显示一次(多次重载会重复记同一条)', () => {
   const repeated = fatalDiagnostics([
     { source: 'reapply', message: 'cannot get property "tools"' },

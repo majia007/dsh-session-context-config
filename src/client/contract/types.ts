@@ -28,6 +28,8 @@ export interface CatalogTool {
   deferTokens?: number
   /** 延迟是否真能省（省下的超过【延迟】标记成本）；false 时 Host 按完整定义注入。旧快照没有该字段。 */
   deferWorthwhile?: boolean
+  /** 宿主保留名（PTC 程序入口）：档位不能隐藏/延迟/遮蔽它，面板渲染成只读行。旧快照没有该字段。 */
+  readonly?: boolean
   modes?: string[]
   source?: ToolSource
 }
@@ -65,6 +67,11 @@ export interface Profile {
   autoContinueOnMaxTokens?: boolean
   /** ask_user_question 等待改写:-1 关闭超时,N>0 秒数;缺省(或非法值)= 不介入,保持宿主行为。 */
   askUserTimeout?: number
+  /**
+   * 超时后的落地方式:缺省 `pending`(返回 pending,问题留在界面上仍可回答);
+   * `auto` 按题目推荐项自动结算,问题随即出队、之后不再可回答。只对 `askUserTimeout > 0` 有意义。
+   */
+  askUserTimeoutMode?: 'pending' | 'auto'
   groups: Record<string, string>
   servers: Record<string, string>
   tools: Record<string, string>
@@ -82,6 +89,11 @@ export interface LiveSession {
   deferred: number
   hidden: number
   loaded: number
+  /**
+   * 本会话的系统提示词被预设独占(`complete`)时的段名与状态;旧 Host 或非独占会话为 null / 缺省。
+   * `takeover` 为 true 表示当前档位已按同名普通段接管(独占语义消失,段开关重新生效)。
+   */
+  exclusive?: { section: string; takeover: boolean } | null
 }
 
 /** 附加规则开关(档位层):六段固定提示词 + 自定义文本(勾选才注入,未勾选也可编辑)。
@@ -175,5 +187,5 @@ export interface SessionStatus {
   /** 档位是否真的作用在本会话上;旧 Host 不返回该字段时按 true 处理。 */
   applied: boolean
   blank: boolean
-  tools: Array<{ name: string; group: string; server: string | null; state: string; loaded: boolean }>
+  tools: Array<{ name: string; group: string; server: string | null; state: string; readonly?: boolean; loaded: boolean }>
 }

@@ -24,6 +24,18 @@ export const TOOL_STATES: SegmentedControlOption[] = [
 ]
 
 /**
+ * `ask_user_question` 超时后的两种落地方式。
+ *
+ * 两者的差别是**模型被告知的结论必须与界面状态一致**:等待用户 = 问题留在界面上仍可回答(用户后补的
+ * 答案会作为一条消息补进会话);采用推荐项 = 按题目推荐项立刻结算,问题随即出队、之后不再可回答。
+ * 文案直接写用户能看到的结果,不写实现。
+ */
+export const ASK_TIMEOUT_MODES: SegmentedControlOption[] = [
+  { value: 'pending', label: '等待用户', title: '超时只结束这一回合的等待：问题留在界面上仍可回答，用户之后补的答案会作为一条消息进入会话' },
+  { value: 'auto', label: '采用推荐项', title: '超时后按题目推荐的选项直接结算（推荐项 = 标注 Recommended 的那个，没标则取第一项），结果写明这是自动采用的；问题随即从界面消失，之后不能再回答' },
+]
+
+/**
  * 运行时上下文的**已知**元数据。
  *
  * 真正的名单由 `/api/state` 的 `contexts` 动态补齐(装配时注册了什么就列什么),

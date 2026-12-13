@@ -381,6 +381,22 @@
   display: inline-flex;
 }
 
+/* 宿主保留名(PTC 程序入口)的工具行:分段选择禁用,原因写在它下面一行——只禁用不说明,
+   用户只会以为界面坏了。右对齐以贴合分段选择所在列。 */
+.tool .controlReadonly {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.tool .readonlyNote {
+  max-width: 220px;
+  text-align: right;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
+  font-size: var(--cp-fs-11, 11px);
+  line-height: calc(15px + var(--cp-font-boost, 0px));
+}
+
 .tool .nameCell {
   display: flex;
   flex-direction: column;

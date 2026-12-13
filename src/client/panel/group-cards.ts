@@ -62,9 +62,22 @@ function sourceLine(tool: CatalogTool): ReactElement {
 }
 
 export function toolRow(tool: CatalogTool, profile: Profile, setToolState: (toolName: string, state: string) => void): ReactElement {
-  const state = effective(profile, tool)
-  const raw = profile.tools?.[tool.name] ?? ON
+  // 宿主保留名(PTC 程序入口):档位不能隐藏/延迟/遮蔽它(写进 restrict 会让宿主整条抛错),
+  // 所以这一行只读——分段选择禁用并写明原因,不让它看起来能关却关不掉。
+  // 生效状态与「本行选择」都按开启:存量档位里记过的 off/defer 既不会生效,写成「本行选择：关闭」
+  // 会把宿主的保留说成组 / server 的覆盖,是假信息。
+  const readonly = tool.readonly === true
+  const state = readonly ? ON : effective(profile, tool)
+  const raw = readonly ? ON : profile.tools?.[tool.name] ?? ON
   const deferred = state === DEFER
+  const control = h(SegmentedControl, {
+    id: `scc-tool-${tool.name}`,
+    value: raw,
+    options: TOOL_STATES,
+    onChange: readonly ? () => {} : (next) => setToolState(tool.name, next),
+    label: readonly ? `${tool.name} 状态（只读）` : `${tool.name} 状态`,
+    disabled: readonly,
+  })
   return h(
     'div',
     { className: styles.tool, key: tool.name },
@@ -81,16 +94,13 @@ export function toolRow(tool: CatalogTool, profile: Profile, setToolState: (tool
       sourceLine(tool),
     ),
     h(ToolDescription, { name: tool.name, text: tool.description ?? '' }),
-    h(
-      'span',
-      { className: styles.control },
-      h(SegmentedControl, {
-        id: `scc-tool-${tool.name}`,
-        value: raw,
-        options: TOOL_STATES,
-        onChange: (next) => setToolState(tool.name, next),
-        label: `${tool.name} 状态`,
-      }),
-    ),
+    readonly
+      ? h(
+          'span',
+          { className: `${styles.control} ${styles.controlReadonly}` },
+          control,
+          h('span', { className: styles.readonlyNote }, 'PTC 程序入口，由预设决定，不可在此关闭'),
+        )
+      : h('span', { className: styles.control }, control),
   )
 }
