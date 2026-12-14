@@ -40,15 +40,21 @@ export const TOOL_GUIDE_MEMBERS: Record<string, string[]> = {
  * 而这类段的正文多是静态常量（stagehand 引导就是），整族隐藏后不会自己变空。
  *
  * 收进来的都是**正文只讲工具用法**的段。反例（不要加）：
- * - `ui:deliverable-file-references`：一半是文件链接格式规则，`present` 关闭后仍然有用；
- * - `plan:policy` / `plan:status`：计划模式的**行为约束**（不许改文件），工具隐藏后约束
- *   照样成立，绑上工具反而会在隐藏 `exit_plan_mode` 时把约束删掉。
+ * - `ui:deliverable-file-references`：一半是文件链接格式规则，`present` 关闭后仍然有用。
+ *
+ * `plan:policy` / `plan:status` 是**事先声明**不是约束本身：限制在宿主侧执行
+ * （计划模式下写类工具调用会被拒），段只是提前告诉模型规则；且上游正文只在
+ * 计划模式已进入/激活时非空，没进计划模式时无论绑不绑都是空文本。绑
+ * `exit_plan_mode` 后工具终态关闭即撤回声明，与其它配套段同一口径。
  *
  * 新增这类段的前提是先确认上游确实按会话模式/自身状态出正文、不读工具可见性；
  * 按工具可见性出正文的段自己会变空，绑上反而会误删。
  */
 export const COMPANION_SECTION_MEMBERS: Record<string, string[]> = {
   'team:policy': ['team_task_create', 'team_task_list', 'team_task_get', 'team_task_update'],
+  // 计划模式的规则声明与状态行：只在计划模式进入/激活时由上游出正文，这里跟 exit_plan_mode 的终态。
+  'plan:policy': ['exit_plan_mode'],
+  'plan:status': ['exit_plan_mode'],
   // 正文点名三个共享资源工具；MCP 组/server 关闭后它们不可用，正文留着就是死指令。
   'mcp-resource-servers': ['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource'],
   // 第三方 dsh-subagent-roles 的角色目录：讲 subagent / subagent_fork 三个角色的用途与限制。

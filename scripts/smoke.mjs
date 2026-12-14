@@ -86,8 +86,8 @@ const tools = [
 const personaSlot = () => ({ enabled: true, override: false, text: '' })
 const baselineFlags = (on = true) => ({ contract: on, requestDiscipline: on, toolOutputDiscipline: on, contextBudget: on, cardReceipt: on, untrustedFiles: on, custom: false, customText: '' })
 const profile = (id, name, description, baseline = baselineFlags()) => ({
-  // plan:policy 用来覆盖「已知、已关闭、但当前装配里没有出现」的段:它必须仍然
-  // 可重新开启,但 meta 要明确写「当前未出现」（关闭状态由复选框表达）。
+  // plan:policy 现在是配套段(绑 exit_plan_mode):fake 工具表里没有 exit_plan_mode,
+  // 本行应渲染成只读配套行且标「当前未出现」;sections 里残留的 false 键应被忽略。
   id, name, description, groups: {}, servers: {}, tools: {}, contexts: {}, sections: { 'plan:policy': false }, channels: {},
   baseline,
   prompt: { prefix: personaSlot(), suffix: personaSlot() }, summaries: {},
@@ -513,7 +513,7 @@ const expectedOrder = [  'harness:identity',
 ]
 check('顺序=实际装配顺序（identity 最前、人设后缀收尾、附加规则最后）', orderNames.join('>') === expectedOrder.join('>'), orderNames.join('>'))
 const planRow = segmentRows().find((row) => row.textContent?.includes('plan:policy'))
-check('已关闭且当前装配里没有的段标「当前未出现」', planRow?.textContent?.includes('当前未出现') === true && planRow?.textContent?.includes('已关闭') === false, planRow?.textContent ?? '')
+check('计划模式段是只读配套行且当前未出现（绑定工具不在目录）', planRow?.querySelector('input[type="checkbox"]')?.disabled === true && planRow?.textContent?.includes('当前未出现') === true && planRow?.textContent?.includes('已关闭') === false, planRow?.textContent ?? '')
 // 配套段即使当前没出现也要占一行(只读):缺行会让人以为根本没有这个配置。
 const ptcRow = segmentRows().find((row) => row.textContent?.includes('tools:ptc-only'))
 check(

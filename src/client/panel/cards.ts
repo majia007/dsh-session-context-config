@@ -488,7 +488,11 @@ export function SystemMessageCard({ profile, patch, patchBaseline, sections, too
           onChange: () => {},
           disabled: true,
           title: h('span', { className: styles.segmentLabel }, option.label, h(Tags, { names: [option.name], tags: ['自动'] })),
-          desc: option.desc,
+          // 计划模式两段同为配套段后仍保留退出方式提示:exit_plan_mode 被隐藏时
+          // 模型进计划模式只能靠用户 /plan off 退出。
+          desc: exitPlanHidden && option.name.startsWith('plan:')
+            ? h(Fragment, null, option.desc, h('span', { className: styles.segmentWarn }, ' 本档位隐藏了 exit_plan_mode，进入计划模式后只能用 /plan off 退出。'))
+            : option.desc,
           meta: count !== undefined && count > 0 ? `约 ${formatTokens(tokensOf(text, count))} token` : '当前未出现',
           // 配套段不看 profile.sections(Host 同样忽略):只报正文,不说「已关闭」。
           tooltip: text && text.length > 0 ? text : '当前未出现（条件段或空文本）。',

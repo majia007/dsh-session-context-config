@@ -515,9 +515,8 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
       'harness:identity': false,
       'context:file-reference': false,
       'ui:deliverable-file-references': false,
-      // 模式驱动的段也要关:否则进入计划模式仍会收到规则与状态行,就不是「全关」。
-      'plan:policy': false,
-      'plan:status': false,
+      // plan:policy / plan:status 是配套段(绑 exit_plan_mode 终态),不进 sections:
+      // 本档位 workflow 组关闭 → exit_plan_mode 关闭 → 两段随之撤回(见 tool-guides.ts)。
       // mcp-resource-servers 随三个资源工具的终态自动移除(配套段),不写进 sections。
     },
     baseline: defaultBaseline(),

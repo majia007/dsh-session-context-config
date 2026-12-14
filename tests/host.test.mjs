@@ -154,6 +154,21 @@ test('团队协作段强绑定 team 工具：协作组隐藏时裁段，延迟�
   assert.equal(hiddenCompanionSection({ ...base, groups: { delegation: 'off' }, tools: { team_task_create: 'force' } }, 'team:policy'), false)
 })
 
+test('计划模式两段强绑定 exit_plan_mode：工具终态关闭即撤回声明，延迟不算关闭', () => {
+  const base = { groups: {}, servers: {}, tools: {}, sections: {} }
+  // plan:policy / plan:status 是事先声明不是约束本身(写类调用的限制在宿主侧),
+  // 且上游只在计划模式进入/激活时出正文。绑 exit_plan_mode 后:编排组关掉或工具
+  // 单关 → 两段撤回;延迟只改加载方式,照常保留;工具级 force 能在组关时提回。
+  for (const name of ['plan:policy', 'plan:status']) {
+    assert.equal(hiddenCompanionSection({ ...base, groups: { workflow: 'off' } }, name), true, `${name} 组关应撤回`)
+    assert.equal(hiddenCompanionSection({ ...base, tools: { exit_plan_mode: 'off' } }, name), true, `${name} 工具单关应撤回`)
+    assert.equal(hiddenCompanionSection({ ...base, groups: { workflow: 'defer' } }, name), false, `${name} 延迟不撤回`)
+    assert.equal(hiddenCompanionSection({ ...base, groups: { workflow: 'off' }, tools: { exit_plan_mode: 'force' } }, name), false, `${name} force 应提回`)
+    assert.equal(hiddenCompanionSection(base, name), false, `${name} 默认保留(上游按计划状态出空正文)`)
+  }
+  // 旧状态里残留的 sections 键由 normalizeSections 剪掉(配套段不单独配置),见 state 归一化用例。
+})
+
 test('配套段成员表：资源工具 / 子代理角色 / PTC / cua 按终态，前缀成员按真实工具名', () => {
   const base = { groups: {}, servers: {}, tools: {}, sections: {} }
   // MCP 资源段:正文点名三个共享资源工具,三个都关才移除。
@@ -195,15 +210,14 @@ test('配套段名字口径：Host 与 Client 共用一份，面板列成只读�
     'tool:read', 'mcp:demo', 'mcp:demo:tools', 'team:policy',
     'mcp-resource-servers', 'subagent-roles:catalog',
     'browser-use:stagehand-native', 'computer-use:cua-driver-native',
-    'tools:ptc-only', 'tools:sdk',
+    'tools:ptc-only', 'tools:sdk', 'plan:policy', 'plan:status',
   ]) {
     assert.equal(isCompanionSectionName(name), true, `${name} 应判为配套段`)
   }
-  // 不是配套段的段照旧由面板单独开关:模式驱动的约束(plan:*)、混合内容的交付物段、
-  // 宿主固定段与未知段都不绑工具。
+  // 不是配套段的段照旧由面板单独开关:混合内容的交付物段、宿主固定段与未知段不绑工具。
   for (const name of [
     'harness:identity', 'context:file-reference', 'ui:deliverable-file-references',
-    'plan:policy', 'plan:status', 'team:identity', '',
+    'team:identity', '',
   ]) {
     assert.equal(isCompanionSectionName(name), false, `${name} 不应判为配套段`)
   }

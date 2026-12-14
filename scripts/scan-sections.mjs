@@ -13,8 +13,10 @@
  * - `id` / `call` / `tpl`：一个标识符、一次函数调用或带插值的模板 → 去看那一处，是常量就
  *   归到上面一类，是函数就归到下面一类。
  * - `fn`：函数 → 看 `信号` 列读了什么：读 `toolSet` / `toolStep` / `tools` 的会随工具
- *   可见性变空（安全）；读 `agentTeams` / `planState` / `mode` 的由模式驱动（不要绑工具，
- *   绑了会在工具隐藏时删掉仍然成立的规则）。
+ *   可见性变空（安全）；读 `agentTeams` / `planState` / `mode` 的由模式驱动，默认不绑工具
+ *   （绑了会在工具隐藏时删掉仍然成立的规则）。已定案的例外只写在成员表里：`team:policy`
+ *   与 `plan:policy` / `plan:status`——前者团队模式开关与任务板工具同源，后者是规则声明、
+ *   随 `exit_plan_mode` 终态进退。
  * - 段名列是 `<unresolved>` / `<expr:…>`：整段对象以变量传入、或名字是运行时表达式，
  *   静态解析不出，要人工看那一处。
  *
@@ -161,5 +163,5 @@ for (const row of rows) {
 }
 console.log(`\n共 ${rows.length} 处注册。`)
 console.log('literal / const 不随会话状态变:讲工具用法的段必须进 COMPANION_SECTION_MEMBERS;')
-console.log('fn 看「信号」列(读 toolSet / toolStep / tools 的会自己变空;读 agentTeams / planState 的是模式驱动段,不要绑工具);')
+console.log('fn 看「信号」列(读 toolSet / toolStep / tools 的会自己变空;读 agentTeams / planState 的是模式驱动段,默认不绑工具,例外见成员表);')
 console.log('id / call / tpl 与 <unresolved> / <expr:…> 段名解析不出,要人工看那一处。')

@@ -184,9 +184,11 @@ test('默认预设：PTC 入口按功能归组，但保留名恒开启（档位�
 
 test('默认预设：Chat 连模式驱动段、技能目录与 PTC 一起关（全关语义）', () => {
   const chat = profileById('chat')
-  // 模式驱动的段不会自己变空(计划模式一进就有正文),必须显式关掉才是「全关」。
-  assert.equal(chat.sections['plan:policy'], false)
-  assert.equal(chat.sections['plan:status'], false)
+  // 计划模式两段现在是配套段(绑 exit_plan_mode 终态,不进 sections):Chat 的编排组
+  // 关闭 → exit_plan_mode 关闭 → 两段随之撤回,这才符合「全关」且不靠手动开关。
+  assert.equal(chat.sections['plan:policy'], undefined)
+  assert.equal(chat.sections['plan:status'], undefined)
+  assert.equal(effectiveState(chat, 'exit_plan_mode'), OFF, 'exit_plan_mode 关闭是两段撤回的来源')
   assert.equal(chat.channels['skill-catalog'], OFF, '技能目录消息也要关')
   // 例外只有宿主保留名:run_code 关不掉(见 effectiveState 的早退),「全关」不含它。
   assert.equal(effectiveState(chat, 'run_code'), ON, 'PTC 入口是保留名,档位关不掉')

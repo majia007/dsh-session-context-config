@@ -48,9 +48,6 @@ export interface SectionSourceIndex {
 
 /** 明确「不是工具说明书」的段：模式驱动或混合内容，成员表刻意不收，因此豁免告警。 */
 const EXEMPT_SECTIONS = new Set([
-  // 计划模式的行为约束：工具隐藏后约束照样成立（见 tool-guides.ts 表注释）。
-  'plan:policy',
-  'plan:status',
   // 一半是文件链接格式规则，present 关闭时走「换正文」而不是移除。
   'ui:deliverable-file-references',
 ])

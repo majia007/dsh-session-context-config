@@ -201,8 +201,8 @@ export const SECTION_OPTIONS: SectionOption[] = [
 
   { name: 'tools:ptc-only', label: 'PTC 模式说明', desc: 'PTC 执行器启用时生效；随 run_code 的终态自动注入或移除，不单独配置。', group: 'conditional', order: 800, companion: true },
   { name: 'tools:sdk', label: '工具 SDK 说明', desc: 'PTC 程序里可用的工具清单；随 run_code 的终态自动注入或移除，不单独配置。', group: 'conditional', order: 5000, companion: true },
-  { name: 'plan:policy', label: '计划模式规则', desc: '会话处于计划模式时生效；关掉后进入计划模式将收不到「只读、不许改文件」的约束。', group: 'conditional', order: 500 },
-  { name: 'plan:status', label: '计划模式状态行', desc: '跟随计划模式：进入/离开时追加一行状态声明，避免模型按旧规则行事。', group: 'conditional', order: 501 },
+  { name: 'plan:policy', label: '计划模式规则', desc: '计划模式的规则声明（写类调用会被宿主拒绝，段只是事先说明）；随 exit_plan_mode 工具的终态自动注入或移除，不单独配置。', group: 'conditional', order: 500, companion: true },
+  { name: 'plan:status', label: '计划模式状态行', desc: '跟随计划模式：进入/离开时追加一行状态声明，避免模型按旧规则行事；随 exit_plan_mode 工具的终态自动注入或移除，不单独配置。', group: 'conditional', order: 501, companion: true },
   // 配套段:不可单独配置,列出只为让用户看到「模型为什么会收到这段」以及该去关哪一项工具。
   { name: 'team:policy', label: '团队协作规则', desc: '团队任务板的使用规则；随 team_task_* 工具的终态自动注入或移除，不单独配置。', group: 'conditional', order: 600, companion: true },
   { name: 'browser-use:stagehand-native', label: '浏览器使用引导', desc: 'stagehand_* 浏览器工具的用法；随这族工具的终态自动注入或移除，不单独配置。', group: 'conditional', order: 3000, companion: true },
