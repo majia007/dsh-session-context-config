@@ -226,6 +226,12 @@ test('默认预设：新发现的注入类型默认放行（不拦截）', () =>
   }
 })
 
+test('默认预设：Windows 路径说明子开关默认开启', () => {
+  for (const id of ['full', 'lean', 'minimal', 'lite', 'zen', 'chat']) {
+    assert.equal(profileById(id).windowsPathNote, true, `${id} 默认追加 Windows 路径说明`)
+  }
+})
+
 test('默认预设：行为改写开关按档位取值，不统一置否', () => {
   // 完整/精简/极简/Chat 保持宿主默认行为。
   for (const id of ['full', 'lean', 'minimal', 'chat']) {

@@ -222,6 +222,8 @@ function normalizeProfile(raw: unknown, index: number, legacyEnvironmentFactsOff
     autoContinueOnMaxTokens?: unknown
     /** 是否拦截新发现的注入消息类型;缺省=false(放行)。 */
     autoBlockNewChannels?: unknown
+    /** 是否在交付物段末尾追加 Windows 路径说明;缺省=true(默认添加,仅 win32 生效)。 */
+    windowsPathNote?: unknown
     /** ask_user_question 等待改写:-1 关闭超时,N>0 秒数;缺省=不介入。 */
     askUserTimeout?: unknown
     /** 超时后的落地方式:'pending'(缺省,问题留可回答)/ 'auto'(按推荐项结算并出队)。 */
@@ -295,6 +297,8 @@ function normalizeProfile(raw: unknown, index: number, legacyEnvironmentFactsOff
     dedupeReadInstructions: record?.dedupeReadInstructions === true,
     autoContinueOnMaxTokens: record?.autoContinueOnMaxTokens === true,
     autoBlockNewChannels: record?.autoBlockNewChannels === true,
+    // 交付物段的 Windows 路径说明:缺省追加(与宿主示例的纠正需要默认生效);只有显式 false 关得掉。
+    windowsPathNote: record?.windowsPathNote !== false,
     // ask_user_question 改写:只接受 -1 或正整数秒;其它值(0、负数、小数、字符串)读入即丢,
     // 落回「不介入」——宁可保持宿主行为,也不要拿坏值去注册遮蔽工具。
     ...(typeof record?.askUserTimeout === 'number' && Number.isInteger(record.askUserTimeout)

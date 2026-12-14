@@ -52,6 +52,8 @@ export interface Profile {
   contexts: Record<string, boolean>
   /** 系统提示段名 -> false 表示不进入 system 消息;缺省=包含。 */
   sections: Record<string, boolean>
+  /** 是否在交付物段末尾追加 Windows 路径说明;缺省(旧快照)= 追加,仅 win32 生效。 */
+  windowsPathNote?: boolean
   /** 本档位的附加规则;旧宿主快照可能没有。 */
   baseline?: BaselineState
   channels: Record<string, string>

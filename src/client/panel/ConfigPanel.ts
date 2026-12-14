@@ -81,6 +81,7 @@ function allOnProfile(id: string, name: string): Profile {
     dedupeReadInstructions: false,
     autoContinueOnMaxTokens: false,
     autoBlockNewChannels: false,
+    windowsPathNote: true,
     groups: {},
     servers: {},
     tools: {},

@@ -60,6 +60,13 @@ export interface ContextProfile {
   contexts: Record<string, boolean>
   /** 系统提示段名 -> false 表示不进入 system 消息;缺省(或 true)表示包含。 */
   sections: Record<string, boolean>
+  /**
+   * 是否在交付物段(`ui:deliverable-file-references`)末尾追加 Windows 路径说明:
+   * 默认 true;只在 win32 生效(宿主示例是 POSIX 形态,照抄会拼出 `/D:/...`)。
+   * false = 该段原样(present 开用宿主原文、关用链接格式版),不追加任何说明。
+   * 面板里是该段开关下面的子开关,与段开关同属档位;段被关掉时它一并失效。
+   */
+  windowsPathNote: boolean
   /** 本档位的附加规则(六段);子代理跟随所属根会话的档位。 */
   baseline: BaselineFlags
   channels: Record<string, string>
@@ -332,6 +339,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeReadInstructions: false,
     autoContinueOnMaxTokens: false,
     autoBlockNewChannels: false,
+    windowsPathNote: true,
     groups: { workflow: DEFER, goal: DEFER, schedule: DEFER, mcp: DEFER, devtools: DEFER, other: DEFER },
     servers: {},
     tools: {},
@@ -352,6 +360,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeReadInstructions: false,
     autoContinueOnMaxTokens: false,
     autoBlockNewChannels: false,
+    windowsPathNote: true,
     groups: { workflow: OFF, goal: OFF, schedule: OFF, mcp: DEFER, devtools: OFF, other: DEFER },
     servers: {},
     tools: {},
@@ -373,6 +382,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeReadInstructions: false,
     autoContinueOnMaxTokens: false,
     autoBlockNewChannels: false,
+    windowsPathNote: true,
     groups: {
       interaction: OFF,
       skill: OFF,
@@ -410,6 +420,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeReadInstructions: true,
     autoContinueOnMaxTokens: true,
     autoBlockNewChannels: false,
+    windowsPathNote: true,
     groups: {
       files: FORCE,
       search: OFF,
@@ -462,6 +473,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeReadInstructions: true,
     autoContinueOnMaxTokens: true,
     autoBlockNewChannels: false,
+    windowsPathNote: true,
     groups: {
       files: FORCE,
       search: OFF,
@@ -509,6 +521,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeReadInstructions: false,
     autoContinueOnMaxTokens: false,
     autoBlockNewChannels: false,
+    windowsPathNote: true,
     sections: {
       'harness:source': false,
       'app:web-surface': false,

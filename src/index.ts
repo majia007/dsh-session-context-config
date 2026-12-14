@@ -503,9 +503,12 @@ export function apply(ctx: HostContext): void {
     const agent = context?.agent
     if (!agent || !result) return result
     const profile = profileOf(agent)
-    // `present` 不可用时,交付物段换成只讲链接格式的正文(逐句裁剪宿主原文,理由见
-    // host/file-references.ts)。放在 sccFullSections 早退之前:面板干跑要看到同一份文本。
-    const withFiles = withFormatOnlyFileReferences(result, profile !== null && effectiveState(profile, PRESENT_TOOL_NAME) === OFF)
+    // `present` 不可用时,交付物段换成只讲链接格式的正文(逐句裁剪宿主原文);档位开了
+    // Windows 路径子开关时两个分支都在末尾追加同一句路径纠正(理由见 host/file-references.ts)。
+    // 放在 sccFullSections 早退之前:面板干跑要看到同一份文本。
+    const withFiles = withFormatOnlyFileReferences(result, profile !== null && effectiveState(profile, PRESENT_TOOL_NAME) === OFF, {
+      windowsPathNote: profile !== null && profile.windowsPathNote !== false,
+    })
     if (context?.sccFullSections === true) return withFiles
     const disabledCtx = disabledContexts(profile)
     const disabledSec = disabledSections(profile)

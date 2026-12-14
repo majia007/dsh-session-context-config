@@ -171,7 +171,7 @@ function Tags({ names, tags }: { names?: string[]; tags?: string[] }): ReactElem
   )
 }
 
-function SegmentRow({ checked, onChange, title, desc, meta, disabled, tooltip }: {
+function SegmentRow({ checked, onChange, title, desc, meta, disabled, tooltip, className }: {
   checked: boolean
   onChange(checked: boolean): void
   title: ReactNode
@@ -180,10 +180,12 @@ function SegmentRow({ checked, onChange, title, desc, meta, disabled, tooltip }:
   disabled?: boolean
   /** 悬停整行显示的文本;HTML title 里的 \n 会被浏览器渲染成换行。 */
   tooltip?: string
+  /** 附加类名(子开关缩进用,见 panel.module.css 的 .segmentChild)。 */
+  className?: string
 }): ReactElement {
   return h(
     'label',
-    { className: `${styles.segment}${disabled ? ` ${styles.segmentOff}` : ''}`, title: tooltip },
+    { className: `${styles.segment}${disabled ? ` ${styles.segmentOff}` : ''}${className ? ` ${className}` : ''}`, title: tooltip },
     h('input', {
       type: 'checkbox',
       checked,
@@ -518,7 +520,7 @@ export function SystemMessageCard({ profile, patch, patchBaseline, sections, too
     // 关掉的段不一定还在当前装配里(条件未触发、提供它的插件/预设没装载)。这时
     // 仍列出来是为了让用户能重新开启,但必须标清「当前未出现」,否则会被误读成
     // 「这个档位比别的档位多了一个配置」。
-    return h(SegmentRow, {
+    const mainRow = h(SegmentRow, {
       key: option.name,
       checked: on,
       onChange: (checked) => patch((target) => {
@@ -541,6 +543,25 @@ export function SystemMessageCard({ profile, patch, patchBaseline, sections, too
           ? `该段已关闭，不进入系统消息。关闭前的文本：\n\n${text}`
           : '该段已关闭，且当前装配里没有出现（条件未触发，或提供它的插件/预设未装载）。',
     })
+    // 交付物段的子开关:控制是否在该段末尾追加 Windows 路径说明(Host 在同一段上追加,
+    // 不是另起一段附加规则)。只在 win32 生效;段本身关掉时子开关一并禁用——关段即撤回整段。
+    if (option.name !== 'ui:deliverable-file-references') return mainRow
+    return h(
+      Fragment,
+      { key: option.name },
+      mainRow,
+      h(SegmentRow, {
+        className: styles.segmentChild,
+        checked: profile.windowsPathNote !== false,
+        disabled: !on,
+        onChange: (checked) => patch((target) => {
+          target.windowsPathNote = checked
+        }),
+        title: h('span', { className: styles.segmentLabel }, 'Windows 路径说明'),
+        desc: '在该段末尾追加一句 Windows 路径写法：链接目标直接写盘符绝对路径（如 <D:\\path\\to\\file>），不要在盘符前加前导斜杠。仅 Windows 生效。',
+        tooltip: '追加在该段末尾的原文：On Windows, drive-letter paths take no leading slash (e.g. <D:\\path\\to\\file>).',
+      }),
+    )
   })
 
   return h(

@@ -11,11 +11,24 @@
  * - "Do not call present just to list edited source files…"
  * - "Use present to publish complete deliverables…"
  * - "Avoid repeating results already shown inline unless the separate card adds useful access."
+ *
+ * 上面之外还有一处**追加**(不是裁剪):宿主示例 `</absolute/path/...>` 是 POSIX 形态,
+ * Windows 下模型照抄会拼出 `/D:/...`——盘符前多了前导斜杠,界面按根相对路径解析,
+ * 直接报文件不存在。`WINDOWS_PATH_NOTE` 给两个分支都补同一句纠正:`present` 开时
+ * 在原文末尾追加(其余部分逐字不动),关时替换正文同样带上。只在 win32 追加,
+ * 并且只在宿主正文仍是已知基线时追加(基线对不上同样不替换、也不追加)。
  */
 export const FILE_REFERENCES_SECTION = 'ui:deliverable-file-references'
 
 /** 交付物工具名:它的终态决定用原正文还是替换正文。 */
 export const PRESENT_TOOL_NAME = 'present'
+
+/**
+ * Windows 路径说明(追加在该段末尾):盘符路径原样写进尖括号,盘符前不加前导斜杠。
+ * 首部的空格是与宿主原文之间的分隔,拼在正文后即成一句;文案里避开 "present" 一词,
+ * 免得 `present` 关闭分支的回归断言把它误判成残留的 present 指令。
+ */
+export const WINDOWS_PATH_NOTE = ' On Windows, drive-letter paths take no leading slash (e.g. <D:\\path\\to\\file>).'
 
 /** 去掉 `present` 相关句子后的正文;其余句子与宿主原文逐字一致。 */
 export const FORMAT_ONLY_FILE_REFERENCES = 'Prefer showing the primary results within your final response alongside a brief explanation. '
@@ -37,27 +50,48 @@ interface SectionLike {
   text?: unknown
 }
 
+/** 追加开关与平台判定:`platform` 缺省取 `process.platform`(测试传字面量,不依赖本机系统)。 */
+export interface FileReferencesOptions {
+  /** 档位开关:是否追加 Windows 路径说明。 */
+  windowsPathNote?: boolean
+  /** 当前平台。 */
+  platform?: string
+}
+
 /**
- * `present` 不可用时,把交付物段换成只讲链接格式的正文。
+ * `present` 不可用时把交付物段换成只讲链接格式的正文;在此之外,开启
+ * `windowsPathNote` 且平台为 win32 时给该段追加 Windows 路径说明
+ * (`present` 可用时原文其余部分不动,只在末尾追加这一句)。
  *
  * 返回原对象(未命中时对象身份不变),调用方据此省掉一次重建。面板的干跑装配也走
  * 同一条路径,所以面板悬停看到的就是真实注入文本。
  * @param assembly - 一次装配结果(至少含 `sections`)。
  * @param presentOff - 该 agent 所属档位里 `present` 是否终态为关闭。
+ * @param options - 追加开关与平台判定。
  * @returns 可能替换过正文的装配结果。
  */
 export function withFormatOnlyFileReferences<T extends { sections?: SectionLike[] }>(
   assembly: T,
   presentOff: boolean,
+  options: FileReferencesOptions = {},
 ): T {
-  if (!presentOff || !Array.isArray(assembly.sections)) return assembly
+  const note = options.windowsPathNote === true && (options.platform ?? process.platform) === 'win32'
+    ? WINDOWS_PATH_NOTE
+    : ''
+  if ((!presentOff && !note) || !Array.isArray(assembly.sections)) return assembly
   let changed = false
   const sections = assembly.sections.map((entry) => {
     if (String(entry?.name ?? '') !== FILE_REFERENCES_SECTION) return entry
     // 宿主改过文案(首句对不上基线)时不动,理由见 HOST_BASELINE_PREFIX。
     if (typeof entry.text !== 'string' || !entry.text.startsWith(HOST_BASELINE_PREFIX)) return entry
+    if (presentOff) {
+      changed = true
+      return { ...entry, text: FORMAT_ONLY_FILE_REFERENCES + note }
+    }
+    // 已追加过就不重复追加(同一装配结果被调用两次时保持幂等)。
+    if (entry.text.includes(note)) return entry
     changed = true
-    return { ...entry, text: FORMAT_ONLY_FILE_REFERENCES }
+    return { ...entry, text: entry.text + note }
   })
   return changed ? { ...assembly, sections } : assembly
 }

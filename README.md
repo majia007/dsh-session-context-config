@@ -58,6 +58,7 @@ dsh plugin --profile <profile> add @jia-tools/dsh-session-context-config
   dedupeReadInstructions: false,                            // 可选：已读工作区指令去重
   askUserTimeout: -1,                                       // 可选：-1 不设期限，N = N 秒后返回 pending
   autoContinueOnMaxTokens: false,                           // 可选：输出截断后自动续轮
+  windowsPathNote: true,                                    // 可选：交付物段是否追加 Windows 路径说明（默认添加，仅 Windows 生效）
 }
 ```
 
@@ -237,7 +238,7 @@ server = 关闭       → 关闭
   - **档位动了人设**（关掉某个槽位，或勾了覆盖）→ 插件**接管**：按同名注册一段**不带 complete** 的普通段，正文用你的覆盖文本；只覆盖后缘时前缘照抄预设原文一并接管（否则覆盖不生效）。代价是独占语义消失——原本被压制的段**全部回来**，面板会再给一条提示说明这件事。把人设两个槽位都恢复成「沿用部署」即回到独占。
 - 其它段按宿主 `order` 排列（`harness:identity` 在 -1000，人设前缀 0，人设后缘 10200 等）。段顺序由宿主固定，面板只能包含 / 排除。
 - **受保护段**：人设与附加规则段由专用开关控制；配套段（`tool:*`、`mcp:<server>`、`team:policy`、`mcp-resource-servers`、`subagent-roles:catalog`、`browser-use:stagehand-native`、`computer-use:cua-driver-native`、`tools:ptc-only` / `tools:sdk`，以及 `linear` / `notion` / `tencent-docs` 这类**按 MCP server 名注册**的连接器指令段）随成员工具 / server 状态自动出现或移除，以只读行列出（带「因 tool 注入」明细），不提供开关。
-- **交付物段（`ui:deliverable-file-references`）随 `present` 换正文**：`present` 可用时注入宿主原文；`present` 被隐藏时该段**保留**，但正文换成只讲文件链接格式的版本（逐句裁剪宿主原文，去掉所有「用 present 交付」的指令）。链接格式规则在不能交付文件时仍然有用，所以不整段删。
+- **交付物段（`ui:deliverable-file-references`）随 `present` 换正文**：`present` 可用时注入宿主原文；`present` 被隐藏时该段**保留**，但正文换成只讲文件链接格式的版本（逐句裁剪宿主原文，去掉所有「用 present 交付」的指令）。链接格式规则在不能交付文件时仍然有用，所以不整段删。该段行下另有一枚缩进子开关「Windows 路径说明」（档位字段 `windowsPathNote`，**默认开启**）：开启且系统为 Windows 时，两个分支都在段末尾追加同一句路径纠正——链接目标直接写盘符绝对路径（如 `D:\path\to\file`），不要在盘符前加前导斜杠；宿主示例是 POSIX 形态，照抄会拼出点不开的 `/D:/...`。段本身关掉时子开关一并禁用。
 - **计划模式两段**（`plan:policy` / `plan:status`）由计划模式驱动、不绑工具；本档位把 `exit_plan_mode` 隐藏时，这两行的说明里会提示「进入计划模式后只能用 `/plan off` 退出」。
 - **条件段**（计划模式、PTC、浏览器 / Computer Use、MCP 资源服务器等）出现时才生效，但**一律常显**：条件未触发、或提供它的插件没装载时也占一行，标「当前未出现」，方便提前配置或重新开启。新版本或第三方插件注册的新段会按原始 name 自动列出。
 

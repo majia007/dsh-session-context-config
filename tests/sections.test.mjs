@@ -12,6 +12,7 @@ import test from 'node:test'
 
 import { apply } from '../src/index.ts'
 import { DEFAULT_PROFILES, ENVIRONMENT_CONTEXT } from '../src/host/constants.ts'
+import { FORMAT_ONLY_FILE_REFERENCES, WINDOWS_PATH_NOTE, withFormatOnlyFileReferences } from '../src/host/file-references.ts'
 import { normalizeState } from '../src/host/state.ts'
 
 /**
@@ -339,12 +340,23 @@ test('present 关闭时：交付物段保留但换成只讲链接格式的正文
   assert.doesNotMatch(section.text, /present/i)
   assert.match(section.text, /link every mention of an existing file/)
   assert.match(section.text, /!\[Description\]/)
+  // 子开关缺省开启:win32 上替换正文末尾带 Windows 路径说明,其它系统不带。
+  assert.equal(section.text.endsWith(WINDOWS_PATH_NOTE), process.platform === 'win32', 'present 关闭分支应按子开关追加路径说明')
 
-  // 对照组 1:present 开启时正文原样透传。
-  const on = await applyWithProfile({ tools: {} })
+  // 对照组 1:present 开启且子开关关闭时正文原样透传。
+  const on = await applyWithProfile({ tools: {}, windowsPathNote: false })
   const onHook = on.events.get('system-prompt/assemble')?.[0]
   const kept = await onHook.listener(assembly, { agent: on.agent }, async () => assembly)
   assert.equal(kept.sections.find((entry) => entry.name === 'ui:deliverable-file-references')?.text, hostText)
+
+  // 对照组 1b:present 开启、子开关缺省(开启)时,仅在末尾追加路径说明,其余逐字不动。
+  const onDefault = await applyWithProfile({ tools: {} })
+  const onDefaultHook = onDefault.events.get('system-prompt/assemble')?.[0]
+  const appended = await onDefaultHook.listener(assembly, { agent: onDefault.agent }, async () => assembly)
+  assert.equal(
+    appended.sections.find((entry) => entry.name === 'ui:deliverable-file-references')?.text,
+    hostText + (process.platform === 'win32' ? WINDOWS_PATH_NOTE : ''),
+  )
 
   // 对照组 2:宿主文案已改(首句对不上基线)时不替换——宁可多注入一句 present 指令,
   // 也不要拿过时的替换文本盖掉宿主新增的规则。
@@ -354,6 +366,41 @@ test('present 关闭时：交付物段保留但换成只讲链接格式的正文
   }
   const untouched = await offHook.listener(rewritten, { agent: off.agent }, async () => rewritten)
   assert.equal(untouched.sections[0].text, rewritten.sections[0].text)
+})
+
+test('Windows 路径说明：仅 win32 追加，子开关关不追加，基线对不上不追加，不重复叠加', () => {
+  const hostText = 'Prefer showing the primary results within your final response alongside a brief explanation. Do not call present just to list edited source files.'
+  const assembly = (text) => ({ sections: [{ name: 'ui:deliverable-file-references', text }] })
+  // win32 + 开:present 开分支在原文末尾追加一句,其余不动。
+  assert.equal(
+    withFormatOnlyFileReferences(assembly(hostText), false, { windowsPathNote: true, platform: 'win32' }).sections[0].text,
+    hostText + WINDOWS_PATH_NOTE,
+  )
+  // 非 win32:原样返回(对象身份不变)。
+  const darwin = assembly(hostText)
+  assert.equal(withFormatOnlyFileReferences(darwin, false, { windowsPathNote: true, platform: 'darwin' }), darwin)
+  // 子开关关:原样返回。
+  const off = assembly(hostText)
+  assert.equal(withFormatOnlyFileReferences(off, false, { windowsPathNote: false, platform: 'win32' }), off)
+  // present 关分支:替换正文同样带上这句。
+  assert.equal(
+    withFormatOnlyFileReferences(assembly(hostText), true, { windowsPathNote: true, platform: 'win32' }).sections[0].text,
+    FORMAT_ONLY_FILE_REFERENCES + WINDOWS_PATH_NOTE,
+  )
+  // 宿主改过文案(基线对不上):两个分支都不动。
+  const changed = assembly('Rewritten host guidance.')
+  assert.equal(withFormatOnlyFileReferences(changed, false, { windowsPathNote: true, platform: 'win32' }), changed)
+  assert.equal(withFormatOnlyFileReferences(changed, true, { windowsPathNote: true, platform: 'win32' }), changed)
+  // 重复调用不叠加。
+  const once = withFormatOnlyFileReferences(assembly(hostText), false, { windowsPathNote: true, platform: 'win32' })
+  const twice = withFormatOnlyFileReferences(once, false, { windowsPathNote: true, platform: 'win32' })
+  assert.equal(twice.sections[0].text, hostText + WINDOWS_PATH_NOTE)
+})
+
+test('windowsPathNote 归一化：缺省开启，显式关闭保留', () => {
+  assert.equal(normalizeState({ version: 4, profiles: [{ id: 'a' }] }).profiles[0].windowsPathNote, true)
+  assert.equal(normalizeState({ version: 4, profiles: [{ id: 'a', windowsPathNote: false }] }).profiles[0].windowsPathNote, false)
+  assert.equal(normalizeState({ version: 4, profiles: [{ id: 'a', windowsPathNote: true }] }).profiles[0].windowsPathNote, true)
 })
 
 test('裸 server 名段：旧状态残留的 sections 键不再生效，只跟 server 终态', async () => {

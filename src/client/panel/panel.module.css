@@ -994,6 +994,12 @@
   opacity: 0.55;
 }
 
+/* 段行下面的子开关(交付物段的 Windows 路径说明):缩进一档,读作「隶属于上一行」,
+   与人设「覆盖部署文本」那种无缩进的第二行区分开。 */
+.segmentChild {
+  margin-left: 24px;
+}
+
 .segment input {
   flex: none;
   width: 16px;
