@@ -99,7 +99,7 @@ Host 与 Client 的文件级清单在各模块文档的组件锚点表。
 - **开关与默认值一律挂在档位（`ContextProfile`）下，不做全局配置**：面板编辑的是档位草稿，Host 按会话所属档位解析；顶层 state 只保留 `lastUsedId`（无工作区时的兜底）、`lastUsedByWorkspace`（每工作区默认档位）、`sessions` / 顶层 `baseline` 兜底这些结构。档位是用户唯一可见的配置面，全局开关既没有归属、也无法按会话区分。唯一例外是 `tool_search`：它是延迟加载机制的基础设施，由 `planFor` 自动注入/隐藏，不做档位开关（见 Host 文档）。面板的**显示偏好**（卡片/工具组折叠态、「显示自动注入的条目」）也不进档位——它们只改面板呈现，存 `src/client/panel/prefs.ts`，跨设备/清缓存即回到默认。
 - **同规则双端双份**：档位解析与三态落地在 Host（`src/host/tools.ts`）与 Client（`src/client/state/resolve.ts`）各一份，改一侧必改另一侧；面板显示的四态必须与 Host 实际落地一致。
 - **切换档位会重建整个工具表与前缀缓存**：面向用户的确认话术写在菜单里，改这段行为时同步它。
-- **新会话 hero 行的行级排布归 `dsh-remote-web-ui`**：本插件只用槽位 `order` 落位，不写 `.heroOptions` 或父层样式——多个插件各改一层会互相踩，胜负还取决于样式注入顺序。
+- **新会话 hero 行**：摊平 `.heroOptions` 归 `dsh-remote-web-ui` 独占；跨界区号本插件在自己根元素上自声明（`menu.module.css` 给 hero 槽里的 seat 定默认区 30），槽位 `order` 只定同区内先后，不写 `.heroOptions` 或父层样式——多个插件各改一层会互相踩（完整契约见本包 `docs/dsh-web-ui.md` §3.1 与 Client 文档坑「新会话行的插件选项位置」）。
 - **界面外观以 `docs/dsh-web-ui.md` 为准**：它是仓库根 `_docs/dsh-web-ui.md` 的同步副本，改设计语言先改根文档、再同步回本地副本，不要只改一侧。
 
 ## 添加或修改功能的标准流程

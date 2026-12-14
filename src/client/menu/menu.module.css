@@ -340,6 +340,11 @@
   line-height: calc(22px + var(--cp-font-boost, 0px));
 }
 
-/* 新会话行的行级排布（把 .heroOptions 摊平 + 区号）由 dsh-remote-web-ui 独占；本插件只靠
-   槽位 order 落在默认区，不再自己选「装着 conversation.hero.options 的那一层」，
-   否则多个插件各选一次父层就会互相踩（见根 _docs/slot-mount-points.md 的 hero 行契约）。 */
+/* 新会话 hero 行的默认区（模式选择器右侧）由本条目在根元素上自声明（区号契约见根
+ * _docs/slot-mount-points.md 的 hero 行 order 契约；摊平 .heroOptions 归
+ * dsh-remote-web-ui）。只认 hero 选项槽里的 seat——头部 chip 同用 seat，但在
+ * header.actions 槽，不受影响；同区内与其它插件的先后由槽位 order 定。
+ * 不再选「装着 conversation.hero.options 的那一层」，否则多个插件各选一次父层会互相踩。 */
+[data-slot="conversation.hero.options"] .seat {
+  order: 30;
+}

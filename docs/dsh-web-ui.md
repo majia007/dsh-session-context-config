@@ -170,7 +170,7 @@ body {
 
 ### 3.1 新会话 hero 行的插件选项：不要自己选父层
 
-宿主把插件选项包在 `.heroOptions`（`margin-left:auto`）里推到行尾。**不要用锚点反选这一层，也不要给整块定 order**：多个插件各改一次会互相踩，胜负还取决于样式注入顺序。行级排布由 `dsh-remote-web-ui` 独占（摊平 `.heroOptions` + CSS 区号）；其它插件只用槽位 `order`，确需换区时只在自己的根元素上写双类名 `order`。分段表与硬规则见 `slot-mount-points.md` 的「hero 行 order 契约」。
+宿主把插件选项包在 `.heroOptions`（`margin-left:auto`）里推到行尾。**不要用锚点反选这一层，也不要给整块定 order**：多个插件各改一次会互相踩，胜负还取决于样式注入顺序。摊平 `.heroOptions` 与模式选择器区号由 `dsh-remote-web-ui` 独占；跨界区号各条目在自己根元素上自声明（双类名，或根类跨槽共用时用「槽位 + 自有类」），槽位 `order` 只定同区内先后。分段表与硬规则见 `slot-mount-points.md` 的「hero 行 order 契约」。
 
 ### 3.2 浮层怎么放
 

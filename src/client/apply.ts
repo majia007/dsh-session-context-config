@@ -87,8 +87,9 @@ export function apply(ctx: ClientContext): void {
     ),
   )
 
-  // 新会话行的行级排布（摊平 .heroOptions + 区号）由 dsh-remote-web-ui 独占，本插件只占
-  // 槽位 order 的「只读状态标记」段（10–19；工作组 chip 排在 11）。
+  // 新会话行：摊平 .heroOptions 归 dsh-remote-web-ui 独占；跨界区号各条目自声明
+  // （本插件在 menu.module.css 给 hero 槽里的 seat 定默认区 30），槽位 order 只定同区
+  // 先后，取「只读状态标记」段（10–19；工作组 chip 排在 11）。
   ctx.slots.inject('conversation.hero.options', () =>
     ctx.slots.register({ name: 'conversation.hero.options', id: 'session-context-config', order: 10, inject: (sessionId: unknown) => ({ sessionId: sessionIdFrom(sessionId) }) }, (props: unknown) => h(HeroChip, { ...(props as object) })),
   )
