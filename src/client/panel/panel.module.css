@@ -452,12 +452,20 @@
 
 .tool .zh {
   display: flex;
-  align-items: flex-start;
-  gap: 6px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
   min-width: 0;
   font-size: var(--cp-fs-12, 12px);
   line-height: calc(18px + var(--cp-font-boost, 0px));
   color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
+}
+
+.tool .zhLine {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
 }
 
 .tool .zhText {
@@ -509,11 +517,13 @@
 }
 
 .tool .trErr {
-  flex: none;
+  /* 失败原因整行显示在描述下方:只挂 tooltip 时用户看不到原因(失败可能因为没配模型/文本超长/模型报错)。 */
+  min-width: 0;
   color: var(--dsw-alias-state-error-primary);
   font-size: var(--cp-fs-12, 12px);
   line-height: calc(18px + var(--cp-font-boost, 0px));
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* 状态标签:紧跟在名字后面,标签本体用宿主 Tag(胶囊 + 色调),这一层只是
@@ -833,7 +843,7 @@
 }
 
 /* 卡头整块是折叠热区(点标题、说明、留白都能收展):箭头按钮负责键盘与读屏,
-   鼠标热区省得瞄准那个小三角。卡头里的附加控件自带 stopPropagation,不跟着折叠。 */
+   鼠标热区省得瞄准那个小三角。卡头不放开关(卡级开关在正文首行 .cardPolicy)。 */
 .msgHead {
   padding: 12px 16px 10px;
   border-bottom: 0.5px solid var(--dsw-alias-border-l4);
@@ -932,46 +942,6 @@
   border-bottom: 0;
 }
 
-/* 卡头里的附加控件(如自动注入条目的显示开关):排在说明下方,与标题行同左缘。 */
-.msgHeadExtra {
-  padding-top: 8px;
-}
-
-/* 「显示自动注入的条目」:轨道开关在行首 + 一行说明。单行行高,所以轨道不用
-   行为行的 2px 上边距(那个偏移是给多行说明对齐首行文字用的)。 */
-.msgSwitchRow {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-}
-
-.msgSwitchRow .switchInput {
-  margin: 0;
-}
-
-.msgSwitchText {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-}
-
-.msgSwitchLabel {
-  font-size: var(--cp-fs-12, 12px);
-  line-height: calc(18px + var(--cp-font-boost, 0px));
-  color: var(--dsw-alias-label-secondary);
-}
-
-.msgSwitchMeta {
-  flex: none;
-  font-size: var(--cp-fs-12, 12px);
-  line-height: calc(18px + var(--cp-font-boost, 0px));
-  color: var(--dsw-alias-label-caption, var(--dsw-alias-label-secondary));
-  font-variant-numeric: tabular-nums;
-}
-
 .msgBody {
   padding: 6px 8px 8px;
 }
@@ -1036,6 +1006,16 @@
 .segment input:focus-visible {
   outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
+}
+
+/* 卡级开关区(正文首行):「系统提示词」的显示开关与「其他注入消息」的拦截策略共用,
+   与下方清单之间加一条细线,一眼分得清「这是对整张卡生效的」而不是某一行内容的开关。
+   线上下留白**必须相等**(各 2px):这条线是「这一段管整张卡」的界,上下不等(第一版
+   上 8px、下 2px)会把线读成下面清单的顶边。规则见 docs/dsh-web-ui.md §8。 */
+.cardPolicy {
+  padding-bottom: 2px;
+  margin-bottom: 2px;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l4);
 }
 
 /* 手动输入 kind 的添加行:输入框与按钮贴齐,不另起一张卡。 */

@@ -51,6 +51,7 @@ let queue: Promise<unknown> = Promise.resolve()
 /**
  * 翻译一段描述:进程内先查内存,再串行走 Host(避免面板里几十个未知工具同时打模型)。
  * 文本是 key:同一段文本只翻一次,文本变了自然 miss。
+ * 不设超时(见 Host 的 translate 路由),失败原因原样抛给调用方显示。
  */
 export function translateToolText(text: string): Promise<string> {
   const hit = translated.get(text)
@@ -59,7 +60,7 @@ export function translateToolText(text: string): Promise<string> {
     const again = translated.get(text)
     if (again !== undefined) return again
     const result = await request<{ zh?: string }>(API_TRANSLATE, { method: 'POST', body: JSON.stringify({ text }) })
-    if (typeof result.zh !== 'string' || result.zh.length === 0) throw new Error('翻译失败')
+    if (typeof result.zh !== 'string' || result.zh.length === 0) throw new Error('翻译接口没有返回译文')
     translated.set(text, result.zh)
     return result.zh
   })

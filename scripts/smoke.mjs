@@ -92,10 +92,15 @@ const profile = (id, name, description, baseline = baselineFlags()) => ({
   baseline,
   prompt: { prefix: personaSlot(), suffix: personaSlot() }, summaries: {},
 })
+// 已记录的 kind(新类型决策写进 channels):当前没观察到也要列出来、能改回去。
+const recordedProfile = {
+  ...profile('standard', '完整', '标准档位，处理代码和资料'),
+  channels: { 'goal-round-driver': 'on' },
+}
 const snapshot = {
   ok: true,
   version: 4,
-  profiles: [profile('standard', '完整', '标准档位，处理代码和资料'), profile('lean', '精简', '只留必要工具', baselineFlags(false))],
+  profiles: [recordedProfile, profile('lean', '精简', '只留必要工具', baselineFlags(false))],
   // 新建档位下拉的模板来源:Host 快照里的当前插件内置预设,与已安装 profiles 分线。
   defaults: [profile('lite', 'Lite', '模拟 Lite', baselineFlags(false)), profile('zen', 'Zen', '模拟 Zen', baselineFlags(false))],
   lastUsedId: 'standard',
@@ -165,6 +170,8 @@ const fetches = []
 const translateCalls = []
 let holdFirstTranslate = true
 let pendingTranslate = null
+// 模拟某条未知工具首次翻译失败、重试成功:覆盖面板把 Host 失败原因整行写出来与重试清错的路径。
+let failFirstTool01 = true
 // 首个 /api/state 先挂起:加载态用例要看到「快照未到」的那一帧(它先于其它组件挂载)。
 let holdFirstState = true
 let releaseState = null
@@ -179,6 +186,10 @@ globalThis.fetch = async (url, options) => {
       return new Promise((resolve) => {
         pendingTranslate = (zh) => resolve({ ok: true, status: 200, text: async () => JSON.stringify({ ok: true, zh }) })
       })
+    }
+    if (failFirstTool01 && text === 'Generated tool 1') {
+      failFirstTool01 = false
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: false, error: '未配置默认模型，无法自动翻译' }) }
     }
     return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, zh: `译：${text.slice(0, 24)}` }) }
   }
@@ -436,21 +447,26 @@ check(
   browserDetail?.textContent?.includes('stagehand_*') === false,
   browserDetail?.textContent ?? '(无明细)',
 )
-/* 自动注入的条目(配套段)用卡头的轨道开关收起:只影响列表显示,不写档位。 */
-const autoSwitch = () => systemCard?.querySelector('.cp-msgHeadExtra input[role="switch"]')
-const autoMeta = () => systemCard?.querySelector('.cp-msgSwitchMeta')?.textContent ?? ''
+/* 自动注入的条目(配套段)用正文首行的轨道开关收起:只影响列表显示,不写档位。
+   位置与「其他注入消息」的拦截策略同一条规则:卡头不放开关(见 docs/dsh-web-ui.md §8)。 */
+const autoSwitch = () => systemCard?.querySelector('.cp-cardPolicy input[role="switch"]')
+const autoMeta = () => systemCard?.querySelector('.cp-cardPolicy .cp-segmentMeta')?.textContent ?? ''
 const autoTaggedRows = () => segmentRows().filter((row) => [...row.querySelectorAll('.cp-tag')].some((tag) => tag.textContent === '自动'))
 const autoCount = autoTaggedRows().length
-check('系统提示词卡头有「显示自动注入的条目」开关（轨道开关，默认显示）',
+check('系统提示词卡正文首行有「显示自动注入的条目」开关（轨道开关，默认显示）',
   autoSwitch() !== null
     && autoSwitch()?.checked === true
     && autoSwitch()?.getAttribute('aria-checked') === 'true'
     && autoSwitch()?.classList.contains('cp-switchInput'),
   String(autoSwitch()?.checked))
+check('系统提示词卡头里不再有开关（卡头只留标题/说明）',
+  systemCard?.querySelector('.cp-msgHead [role="switch"]') === null
+    && systemCard?.querySelector('.cp-msgHeadExtra') === null,
+  String(systemCard?.querySelector('.cp-msgHead [role="switch"]')))
 check('开关旁写明自动注入条目数量与「跟随工具状态」',
   autoCount > 0 && autoMeta() === `共 ${autoCount} 项 · 跟随工具状态`, autoMeta())
 const footBeforeHide = panel.querySelector('.cp-footNote')?.textContent
-await click(systemCard?.querySelector('.cp-msgSwitchLabel'))
+await click(systemCard?.querySelector('.cp-cardPolicy .cp-segmentLabel'))
 check('关掉后自动注入条目整体从列表消失，普通段照常在',
   autoTaggedRows().length === 0 && rowByChip('tool:read') === undefined && rowByChip('harness:identity') !== undefined,
   String(autoTaggedRows().length))
@@ -459,7 +475,7 @@ check('关掉后开关写「已隐藏 N 项」，不上报注入状态',
 check('显隐只是显示偏好：草稿状态不变（不是档位开关）',
   panel.querySelector('.cp-footNote')?.textContent === footBeforeHide
     && storedPrefs()['sections:auto'] === false, String(storedPrefs()['sections:auto']))
-await click(systemCard?.querySelector('.cp-msgSwitchLabel'))
+await click(systemCard?.querySelector('.cp-cardPolicy .cp-segmentLabel'))
 check('再打开恢复自动注入条目并记住偏好',
   autoTaggedRows().length === autoCount
     && rowByChip('tool:read') !== undefined
@@ -572,8 +588,52 @@ check('自动发现的注入消息卡存在', observedCard !== undefined)
 check('自动清单只统计当前档位', observedCard?.querySelector('.cp-msgNote')?.textContent?.includes('使用当前档位') === true)
 check('自动清单排除已知两条通道', observedCard?.textContent?.includes('agent-instructions') !== true && observedCard?.textContent?.includes('time-context') !== true)
 check('自动清单列出第三方 kind 与次数', observedCard?.textContent?.includes('skill-catalog') === true && observedCard?.textContent?.includes('2 次') === true)
-check('自动清单每行可按 kind 关闭', observedRows.length === 2 && observedRows.every((row) => row.querySelector('input[type="checkbox"]') !== null))
+// 2 行观察到的 kind + 1 行已记录的 kind(没有 live 会话观察到它,只存在于 profile.channels)。
+check('自动清单每行可按 kind 关闭', observedRows.length === 3 && observedRows.every((row) => row.querySelector('input[type="checkbox"]') !== null), String(observedRows.length))
 check('自动清单行 title 显示最近一次正文', observedRows.find((row) => row.textContent?.includes('skill-catalog'))?.getAttribute('title') === '- demo: 示例技能')
+const recordedRow = observedRows.find((row) => row.textContent?.includes('goal-round-driver'))
+check('已记录的 kind 即使没观察到也占一行,并标出它是放行还是拦截',
+  recordedRow?.textContent?.includes('已放行') === true
+    && recordedRow?.querySelector('input[type="checkbox"]')?.checked === true
+    && recordedRow?.querySelector('.cp-segmentMeta')?.textContent === '未观察到',
+  recordedRow?.textContent ?? '(缺行)')
+/* 正文首行的轨道开关是「新类型默认怎么办」的策略开关:只写档位,不影响已记录的 kind。 */
+const policySwitch = () => observedCard?.querySelector('.cp-cardPolicy input[role="switch"]')
+const policyMeta = () => observedCard?.querySelector('.cp-cardPolicy .cp-segmentMeta')?.textContent
+check('自动清单正文首行有「新发现的类型默认拦截」开关（轨道开关，默认放行）',
+  policySwitch() !== null
+    && policySwitch()?.getAttribute('role') === 'switch'
+    && policySwitch()?.checked === false
+    && policySwitch()?.classList.contains('cp-switchInput')
+    && observedCard?.querySelector('.cp-cardPolicy .cp-segmentLabel')?.textContent === '新发现的类型默认拦截'
+    && policyMeta() === '新类型默认放行',
+  String(policyMeta()))
+check('自动清单卡头里不再有开关', observedCard?.querySelector('.cp-msgHead [role="switch"]') === null)
+await click(observedCard?.querySelector('.cp-cardPolicy .cp-segmentLabel'))
+check('打开后写明新类型默认拦截，并进入未保存态',
+  policySwitch()?.checked === true
+    && policySwitch()?.getAttribute('aria-checked') === 'true'
+    && policyMeta() === '新类型默认拦截'
+    && panel.querySelector('.cp-footNote')?.textContent?.includes('未保存') === true,
+  String(policyMeta()))
+check('策略开关不回改已记录的 kind', recordedRow?.querySelector('input[type="checkbox"]')?.checked === true)
+/* 卡级开关区与下方内容之间的分割线:上下留白必须相等(硬规则,docs/dsh-web-ui.md §8)。
+   两张卡共用同一个 `.cp-cardPolicy`,逐卡按计算样式比,直接钉住「上 8px / 下 2px」那种
+   不对称不会回来;顺带证明两卡的卡级开关是同一份版式,不是各写一套。 */
+const policyDivider = (card) => {
+  const element = card?.querySelector('.cp-cardPolicy')
+  // 缺这一块时按 NaN 报(断言失配给出可读的 `NaN/NaN`),不要让 getComputedStyle(null) 直接抛错
+  // 把整份冒烟中断在总结之前。
+  if (!element) return { bottom: Number.NaN, margin: Number.NaN }
+  const style = win.getComputedStyle(element)
+  return { bottom: Number.parseFloat(style.paddingBottom), margin: Number.parseFloat(style.marginBottom) }
+}
+check('两张卡的卡级开关都走同一份版式（正文首行 + 分割线）',
+  systemCard?.querySelector('.cp-cardPolicy') !== null && observedCard?.querySelector('.cp-cardPolicy') !== null)
+check('卡级开关下方的分割线上下留白相等', [systemCard, observedCard].every((card) => {
+  const size = policyDivider(card)
+  return size.bottom === size.margin && size.bottom > 0
+}), [systemCard, observedCard].map((card) => { const size = policyDivider(card); return `${size.bottom}/${size.margin}` }).join(' '))
 const observedSkillRow = observedRows.find((row) => row.textContent?.includes('skill-catalog'))
 await click(observedSkillRow?.querySelector('.cp-segmentLabel'))
 check('关闭 kind 后 checkbox 变灰且仍保留在清单', observedSkillRow?.querySelector('input[type="checkbox"]')?.checked === false)
@@ -585,7 +645,7 @@ await act(async () => {
 await flush()
 await click(observedCard?.querySelector('.cp-kindAddBtn'))
 const manualRow = [...(observedCard?.querySelectorAll('.cp-segment') ?? [])].find((row) => row.textContent?.includes('manual-kind'))
-check('可以手动输入 kind 并生成关闭行', manualRow !== undefined && manualRow.textContent?.includes('手动') === true && manualRow.querySelector('input[type="checkbox"]')?.checked === false)
+check('可以手动输入 kind 并生成关闭行', manualRow !== undefined && manualRow.textContent?.includes('已拦截') === true && manualRow.querySelector('input[type="checkbox"]')?.checked === false)
 const catalogHeading = [...panel.querySelectorAll('.cp-sectionTitle')].find((el) => el.textContent === '工具目录')
 check('工具目录上方有分区标题与说明', catalogHeading?.nextElementSibling?.textContent?.includes('工具引导段（tool:*）') === true)
 const toolRowEl = panel.querySelector('.cp-tool')
@@ -671,12 +731,25 @@ check('再点切回中文且不发翻译请求', writeRow?.querySelector('.cp-zh
 check('切换后的语言偏好被记住', storedLang().write === 'zh', JSON.stringify(storedLang()))
 const readRow = toolByName('read')
 check('未知工具默认自动翻译并进入 loading', readRow?.querySelector('.cp-trBtn')?.textContent === '翻译中…' && readRow?.querySelector('.cp-zhText')?.textContent === 'Read a file')
+check('描述正文与「文A」按钮同在 .cp-zhLine 内（多行描述不把按钮挤到下一行）',
+  readRow?.querySelector('.cp-zhLine > .cp-zhText') !== null && readRow?.querySelector('.cp-zhLine > .cp-trBtn') !== null)
 await act(async () => { pendingTranslate?.('读取一个文件。'); await new Promise((done) => setTimeout(done, 10)) })
+await flush()
 check('未知工具译完默认显示中文', readRow?.querySelector('.cp-zhText')?.textContent === '读取一个文件。' && readRow?.querySelector('.cp-trBtn')?.textContent === '文A')
 await click(readRow?.querySelector('.cp-trBtn'))
 check('未知工具可切回原文并记住', readRow?.querySelector('.cp-zhText')?.textContent === 'Read a file' && storedLang().read === 'source')
 await click(readRow?.querySelector('.cp-trBtn'))
 check('再切中文不重复请求', readRow?.querySelector('.cp-zhText')?.textContent === '读取一个文件。' && translateCalls.filter((text) => text === 'Read a file').length === 1)
+const failedRow = toolByName('tool_01')
+check('翻译失败时把 Host 返回的原因整行显示在描述下方，按钮提示「重试翻译」',
+  failedRow?.querySelector('.cp-trErr')?.textContent === '翻译失败：未配置默认模型，无法自动翻译'
+    && failedRow?.querySelector('.cp-trBtn')?.getAttribute('title') === '重试翻译',
+  failedRow?.querySelector('.cp-trErr')?.textContent ?? '(无错误行)')
+await click(failedRow?.querySelector('.cp-trBtn'))
+check('点「文A」重试成功后清掉错误行并显示译文',
+  failedRow?.querySelector('.cp-trErr') === null
+    && failedRow?.querySelector('.cp-zhText')?.textContent === '译：Generated tool 1',
+  failedRow?.querySelector('.cp-zhText')?.textContent ?? '')
 const chineseRow = toolByName('list_mcp_resources')
 check(
   '描述本来就是中文时直接显示、不翻译、不显示「文A」',

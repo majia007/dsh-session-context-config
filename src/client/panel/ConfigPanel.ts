@@ -80,6 +80,7 @@ function allOnProfile(id: string, name: string): Profile {
     dedupeSkillToolResults: false,
     dedupeReadInstructions: false,
     autoContinueOnMaxTokens: false,
+    autoBlockNewChannels: false,
     groups: {},
     servers: {},
     tools: {},

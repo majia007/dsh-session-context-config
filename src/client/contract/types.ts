@@ -65,6 +65,12 @@ export interface Profile {
   dedupeReadInstructions?: boolean
   /** 输出截断后是否自动续轮;缺省 false=宿主原样(停在提示行等人发「继续」)。 */
   autoContinueOnMaxTokens?: boolean
+  /**
+   * 新发现的注入消息类型默认拦截:缺省 false = 放行。
+   * true 时首次见到某个 `source.kind` 就拦下并记一条 `off`,false 则放行并记一条 `on`;
+   * 已记录的 kind 按各自的开关走,改这个开关不回改它们。
+   */
+  autoBlockNewChannels?: boolean
   /** ask_user_question 等待改写:-1 关闭超时,N>0 秒数;缺省(或非法值)= 不介入,保持宿主行为。 */
   askUserTimeout?: number
   /**

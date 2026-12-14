@@ -4,7 +4,7 @@ import { SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives'
 import { BASELINE_SECTIONS, BASELINE_SECTION_NAME, BASELINE_TEXT } from '../../baseline.ts'
 import { estimateTokens } from '../../tokens.ts'
 import { COMPANION_SECTION_MEMBERS, expandCompanionMembers, isCompanionSectionName } from '../../tool-guides.ts'
-import { formatTokens, OFF, effective } from '../state/resolve.ts'
+import { formatTokens, OFF, ON, effective } from '../state/resolve.ts'
 import type { AskToolStatus, CatalogTool, ChannelPreview, ObservedChannel, Profile, PromptContextState, Snapshot } from '../contract/types.ts'
 import { stateTag } from './group-cards.ts'
 import { DEFAULT_BASELINE } from './draft.ts'
@@ -82,16 +82,14 @@ export function CardToggle({ title, open, controls, onToggle }: {
  * 消息卡传 role(它是请求里的一条消息);「DSH 默认行为」这类配置卡省略 role,
  * 但共用同一套卡头。新卡片复用它,不要自己拼 `card + cardTitle + hint`。
  *
- * 整块卡头是折叠热区(点标题、说明、留白都收起/展开);卡头里的附加控件放在
- * `headExtra`,外层用 stopPropagation 与热区隔开——交互元素不嵌套,点开关不会连着折叠。
+ * **卡头不放开关**:整块卡头是折叠热区,开关放这里既要点得准、又没地方写「开启后会
+ * 发生什么」;卡级开关一律放正文首行(PolicyRow),卡头只留标题、说明、统计与徽标。
  * 正文折叠时用 `hidden` 而非卸载:格子里有输入框(手动添加 kind、人设文本),卸载会丢半截输入。
  */
-export function ConfigCard({ role, title, note, headExtra, children }: {
+export function ConfigCard({ role, title, note, children }: {
   role?: 'developer' | 'user'
   title: string
   note: string
-  /** 卡头里说明下方的附加控件(如「显示自动注入的条目」开关);点它不触发折叠。 */
-  headExtra?: ReactNode
   children?: ReactNode
 }): ReactElement {
   const pref = `${CARD_PREF}${title}`
@@ -118,49 +116,40 @@ export function ConfigCard({ role, title, note, headExtra, children }: {
           : h('span', { className: `${styles.msgBadge} ${role === 'developer' ? styles.msgBadgeSystem : ''}` }, `role: ${role}`),
       ),
       h('p', { className: styles.msgNote }, note),
-      headExtra === undefined
-        ? null
-        : h(
-            'div',
-            { className: styles.msgHeadExtra, onClick: (event: { stopPropagation(): void }) => event.stopPropagation() },
-            headExtra,
-          ),
     ),
     h('div', { className: styles.msgBody, id: bodyId, hidden: !open }, children),
   )
 }
 
 /**
+ * 卡级开关区:正文首行的一行轨道开关,与下方内容之间画 `0.5px` 分割线,线上下留白相等。
+ *
+ * 「系统提示词」的「显示自动注入的条目」与「其他注入消息」的「新发现的类型默认拦截」
+ * 共用这一份版式(一个是显示偏好、一个是拦截策略):同一种卡级开关只有一种位置与观感,
+ * 别再给新卡发明第二种(版式口径见 docs/dsh-web-ui.md §8)。
+ */
+function PolicyRow({ children }: { children: ReactNode }): ReactElement {
+  return h('div', { className: styles.cardPolicy }, children)
+}
+
+/**
  * 「显示自动注入的条目」:只控制配套段行在列表里显不显示,不写档位——
  * 那些段是否注入由绑定工具的终态决定(Host 的 `hiddenCompanionSection`)。
- * 语义是「显示/隐藏」而不是「开启/关闭注入」,所以用轨道开关,与行内的复选行分开。
+ * 语义是「显示/隐藏」而不是「开启/关闭注入」,所以用轨道开关 + PolicyRow,与行内的复选行分开。
  */
 function AutoSectionsSwitch({ count, shown, onChange }: {
   count: number
   shown: boolean
   onChange(shown: boolean): void
 }): ReactElement {
-  return h(
-    'label',
-    {
-      className: styles.msgSwitchRow,
-      title: '自动注入的条目（tool:* 工具引导、mcp:<server> 服务器指令等配套段）由绑定工具的终态决定是否注入，不能单独开关。这里的开关只控制它们在段列表里显不显示，不影响实际注入。',
-    },
-    h('input', {
-      type: 'checkbox',
-      role: 'switch',
-      className: styles.switchInput,
-      checked: shown,
-      'aria-checked': shown,
-      onChange: (event: { target: { checked: boolean } }) => onChange(event.target.checked),
-    }),
-    h(
-      'span',
-      { className: styles.msgSwitchText },
-      h('span', { className: styles.msgSwitchLabel }, '显示自动注入的条目'),
-      h('span', { className: styles.msgSwitchMeta }, shown ? `共 ${count} 项 · 跟随工具状态` : `已隐藏 ${count} 项`),
-    ),
-  )
+  return h(SwitchRow, {
+    checked: shown,
+    onChange,
+    title: '显示自动注入的条目',
+    meta: shown ? `共 ${count} 项 · 跟随工具状态` : `已隐藏 ${count} 项`,
+    desc: 'tool:* 工具引导、mcp:<server> 服务器指令这类配套段随绑定工具的终态自动注入，不能单独开关；这里只控制它们在下面的列表里显不显示，不影响实际注入。',
+    tooltip: '自动注入的条目（tool:*、mcp:<server> 等配套段）是否注入由绑定工具的终态决定，本开关只控制显示。',
+  })
 }
 
 /** 分区小标题 + 说明 + 分割线:用于区分额外注入与工具目录。 */
@@ -556,18 +545,18 @@ export function SystemMessageCard({ profile, patch, patchBaseline, sections, too
       role: 'developer',
       title: '系统提示词',
       note: '以下各段按实际拼装顺序拼成同一条消息，每段可单独开关；悬停各行可查看当前注入的完整文本。段开关只作用于根会话，附加规则按档位生效，子代理跟随所属根会话的档位。',
-      // 没有配套段时开关没有意义,不占卡头。
-      headExtra: autoCount === 0
-        ? undefined
-        : h(AutoSectionsSwitch, {
-            count: autoCount,
-            shown: showAuto,
-            onChange: (next: boolean) => {
-              setShowAuto(next)
-              writePref(AUTO_PREF, next)
-            },
-          }),
     },
+    // 没有配套段时开关没有意义,不占一行。
+    autoCount === 0
+      ? null
+      : h(PolicyRow, null, h(AutoSectionsSwitch, {
+          count: autoCount,
+          shown: showAuto,
+          onChange: (next: boolean) => {
+            setShowAuto(next)
+            writePref(AUTO_PREF, next)
+          },
+        })),
     ...exclusiveNotes,
     ...sectionRows,
     h(SectionHeading, {
@@ -684,9 +673,14 @@ export function ChannelCard({ profile, patch, option, preview }: {
 
 /**
  * 自动发现的注入消息清单:已知两条通道之外、由宿主/第三方插件塞进 user 批次的
- * `source.kind`。每行写 `profile.channels[kind]='off'`;Host 的 pre-step 过滤器按
- * 同一键剔除。运行期消息可能承载状态同步(子代理完成、压缩检查点、目标轮次),
- * 所以文案必须提示风险,不能静默关掉。
+ * `source.kind`。每行写 `profile.channels[kind]` 的显式状态(放行 `on` / 拦截 `off`);
+ * Host 的 pre-step 过滤器按同一键剔除 `off`。运行期消息可能承载状态同步(子代理完成、
+ * 压缩检查点、目标轮次),所以文案必须提示风险,不能静默关掉。
+ *
+ * 卡头下方的轨道开关是**策略**开关(开启 = 新类型默认拦截),不是某一行 kind 的开关:
+ * Host 在 pre-step 里给没见过的 kind 补一条记录(拦截记 off、放行记 on),所以
+ * `profile.channels` 里放行也有键。记录过的 kind 必须能看见、能改回来——当前没观察到的
+ * 那部分单独列在下面,否则「自动拦下来的东西」在清单里没有对象。
  */
 export function ObservedMessagesCard({ observed, liveCount, profile, patch }: {
   observed?: ObservedChannel[]
@@ -697,11 +691,17 @@ export function ObservedMessagesCard({ observed, liveCount, profile, patch }: {
   const [kindInput, setKindInput] = useState('')
   const rows = (observed ?? []).filter((entry) => !KNOWN_CHANNEL_SOURCES.has(entry.kind))
   const observedKinds = new Set(rows.map((entry) => entry.kind))
-  // 手动添加但当前档位还没观察到的 kind:持久化在 profile.channels 里,保证刷新后还在。
-  const manualKinds = Object.keys(profile.channels ?? {}).filter((kind) => profile.channels?.[kind] === OFF
-    && !observedKinds.has(kind)
+  // 已记录但当前档位还没观察到的 kind:手动添加的、以及新类型自动决策的。它们只存在于
+  // profile.channels 里,靠这份清单才能显示并改回去。
+  const recordedKinds = Object.keys(profile.channels ?? {}).filter((kind) => !observedKinds.has(kind)
     && !KNOWN_CHANNEL_SOURCES.has(kind)
     && !KNOWN_CHANNEL_IDS.has(kind))
+  const autoBlock = profile.autoBlockNewChannels === true
+  /** 记录一个 kind 的决策:写显式状态而不是删键——删键等于「还没决策」,会被策略重新决策一遍。 */
+  const setKind = (kind: string) => (checked: boolean): void => patch((target) => {
+    target.channels = target.channels ?? {}
+    target.channels[kind] = checked ? ON : OFF
+  })
   const addKind = (): void => {
     const kind = kindInput.trim()
     // __proto__ 会改原型而不是写入配置;另外已知通道走专用卡,不在这里重复。
@@ -712,14 +712,24 @@ export function ObservedMessagesCard({ observed, liveCount, profile, patch }: {
     })
     setKindInput('')
   }
-  const empty = rows.length === 0 && manualKinds.length === 0
+  const empty = rows.length === 0 && recordedKinds.length === 0
   return h(
     ConfigCard,
     {
       role: 'user',
       title: '其他注入消息（自动发现）',
-      note: '只统计使用当前档位的 live 根会话，按 source.kind 聚合；新版本/新插件开始注入后会自动出现在这里。每行可关闭，也可以在底部手动输入一个 kind 提前关闭——关闭会写入 profile.channels[kind]=\'off\'，保存后对新会话/切换该档位生效。运行期消息可能承载插件状态同步，不确定就保持开启。悬停行可看最近一次正文。',
+      note: '只统计使用当前档位的 live 根会话，按 source.kind 聚合；新版本/新插件开始注入后会自动出现在这里。每行可关闭，也可以在底部手动输入一个 kind 提前关闭——关闭会写入 profile.channels[kind]=\'off\'，保存后对新会话/切换该档位生效。顶部开关决定还没见过的类型默认怎么办（拦截或放行），只影响新类型。运行期消息可能承载插件状态同步，不确定就保持开启。悬停行可看最近一次正文。',
     },
+    h(PolicyRow, null, h(SwitchRow, {
+      checked: autoBlock,
+      onChange: (checked) => patch((target) => {
+        target.autoBlockNewChannels = checked
+      }),
+      title: '新发现的类型默认拦截',
+      meta: autoBlock ? '新类型默认拦截' : '新类型默认放行',
+      desc: '开启后，对话里第一次出现还没见过的 source.kind 时，先把它挡在这次请求之外，并在档位里记一条「关闭」；关闭则照常放行，并记一条「开启」。只处理新类型——已经记下来的按各行自己的开关执行，改这个开关不回改它们。',
+      tooltip: '决策在请求发出前完成并写入档位文件，所以重开面板或重启后记录还在。已知两条通道（工作区指令 / 时间采样）走它们自己的卡，不受这里影响。',
+    })),
     ...(empty
       ? [h('p', { className: styles.empty }, (liveCount ?? 0) === 0
         ? '当前档位没有 live 根会话，所以没有可聚合的消息。'
@@ -729,30 +739,27 @@ export function ObservedMessagesCard({ observed, liveCount, profile, patch }: {
         return h(SegmentRow, {
           key: entry.kind,
           checked: on,
-          onChange: (checked) => patch((target) => {
-            target.channels = target.channels ?? {}
-            if (checked) delete target.channels[entry.kind]
-            else target.channels[entry.kind] = OFF
-          }),
+          onChange: setKind(entry.kind),
           title: h('span', { className: styles.segmentLabel }, entry.kind),
           desc: '宿主或第三方插件注入的 user 消息（source.kind）；关闭后这类消息不再进入请求。',
           meta: `${entry.count} 次${entry.chars > 0 ? ` · 约 ${formatTokens(tokensOf(entry.text, entry.chars, entry.truncated))} token` : ''}`,
           tooltip: entry.text ? `${entry.text}${entry.truncated ? '\n\n…（正文已截断）' : ''}` : undefined,
         })
       })),
-    ...manualKinds.map((kind) => h(SegmentRow, {
-      key: `manual:${kind}`,
-      checked: false,
-      onChange: (checked) => patch((target) => {
-        target.channels = target.channels ?? {}
-        if (checked) delete target.channels[kind]
-        else target.channels[kind] = OFF
-      }),
-      title: h('span', { className: styles.segmentLabel }, kind, h(Tags, { tags: ['手动'] })),
-      desc: '手动添加的 source.kind；当前档位的会话里还没观察到它，保存后会按同一键过滤。',
-      meta: '未观察到',
-      tooltip: '手动添加：关闭后该 kind 的消息不进入请求。',
-    })),
+    ...recordedKinds.map((kind) => {
+      const on = profile.channels?.[kind] !== OFF
+      return h(SegmentRow, {
+        key: `recorded:${kind}`,
+        checked: on,
+        onChange: setKind(kind),
+        title: h('span', { className: styles.segmentLabel }, kind, h(Tags, { tags: [on ? '已放行' : '已拦截'] })),
+        desc: on
+          ? '已记录的 source.kind（新类型默认放行时记下，或手动改回开启）；当前档位的会话里还没观察到它，保持放行。'
+          : '已记录的 source.kind（手动添加或新类型默认拦截时记下）；关闭时这类消息不进入请求。',
+        meta: '未观察到',
+        tooltip: on ? '已记录为放行：该 kind 以后再出现照常进入请求。改成关闭即按同一键过滤。' : '已记录为拦截：该 kind 的消息不进入请求。',
+      })
+    }),
     h(
       'div',
       { className: styles.kindAdd },
