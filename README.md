@@ -129,13 +129,13 @@ server = 关闭       → 关闭
 
 ### 工具目录
 
-按组 → MCP server → 工具三层配置，四态与判定顺序见「档位模型」。工具目录是当前宿主所有 agent 预设（preset）的并集，所以某个工具即使不在当前会话的预设里也会列出来。PTC 的程序入口（`run_code`、`cua_run_code`）不单独成组——PTC 是批量执行方式而不是功能，两者按功能归到「其他」组。
+按组 → MCP server → 工具三层配置，四态与判定顺序见「档位模型」。工具目录是当前宿主所有 agent 预设（preset）的并集，所以某个工具即使不在当前会话的预设里也会列出来。少数按会话放行的工具（如团队任务板的 `team_task_*`、Web 工具、计划模式的 `exit_plan_mode`）不在任何 preset 的静态工具表里，目录会从宿主的全局视图、当前活跃会话与随包发布的静态定义一并补齐。PTC 的程序入口（`run_code`、`cua_run_code`）不单独成组——PTC 是批量执行方式而不是功能，两者按功能归到「其他」组。
 
 `run_code` 是**宿主的保留名**：宿主禁止注册 / 遮蔽它，也禁止把它写进工具限制里，所以档位动不了它——面板里它是一行**只读**（开关禁用，行下写明「PTC 程序入口，由预设决定，不可在此关闭」），状态恒为开启。要限制 PTC 的能力，请关掉程序能调用的那些工具。`cua_run_code` 没有这条限制，照常随「其他」组。
 
 工具引导段（`tool:*`）、MCP 服务器指令段（`mcp:<server>` / `mcp:<server>:tools`），以及描述某一族工具的段（`team:policy`、`mcp-resource-servers`、`subagent-roles:catalog`、`browser-use:stagehand-native`、`computer-use:cua-driver-native`、`tools:ptc-only` / `tools:sdk`）不单独配置：它们强绑定成员工具的终态（全关闭才移除，延迟不算关闭），由插件自动显示或移除。这些段在「系统提示词」卡里以**只读行**列出，行下可展开「因 tool 注入」明细，逐项看到绑定了哪些工具、各自当前是开启/延迟/关闭，以及本段最终注不注入。`team:policy` 尤其需要这条——它的正文由宿主按「本会话是否开启 Agent Teams」决定、不看工具是否可见，所以协作组关闭时由本插件裁掉，避免模型照着它去调已被隐藏的 `team_task_*`。
 
-`ui:deliverable-file-references` 与 `plan:policy` / `plan:status` **不绑工具**：前者一半是文件链接格式规则（`present` 关掉后仍有用），后者是计划模式的行为约束（工具隐藏后约束照样成立），三者仍由你单独开关。
+`ui:deliverable-file-references` **不绑工具**：它一半是文件链接格式规则（`present` 关掉后仍有用），仍由你单独开关。计划模式的 `plan:policy` / `plan:status` 是规则声明（限制在宿主侧执行），随 `exit_plan_mode` 工具的终态自动注入或移除，不单独配置。
 
 ### DSH 默认行为（六个改写开关）
 

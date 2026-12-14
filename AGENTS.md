@@ -80,7 +80,8 @@ node scripts/harness.mjs
 | `tests/` | 直读 `src` 的单元测试（宿主侧装配与解析、状态迁移、快照形状、客户端纯函数）；回归入口按主题命名（`host` / `sections` / `refresh` / `session-decision` / `dedupe` / `instructions` / `channels` / `ask-shadow` / `diagnostics` 等），清单以 `tests/` 目录为准 |
 | `scripts/smoke.mjs` | 逻辑/DOM 冒烟：happy-dom 里装一遍 `lib/client.js`，喂假快照渲染面板与两个 chip 并点击；覆盖「+ 新建档位」悬停下拉与预设复制、默认行为卡六个开关（含 `ask_user_question` 等待改写行的秒数输入）、附加规则七项与默认行为卡的卡头结构、卡片与工具组卡的折叠态（含本地显示偏好）、「显示自动注入的条目」开关（收起后配套段行消失、草稿不变） |
 | `scripts/gen-known-tools.mjs` | 从 DSH checkout 的 `docs/tool-catalog.md` 生成 `src/host/known-tools.ts`（`DSH_SRC` 可覆盖 checkout 路径） |
-| `scripts/scan-sections.mjs` | 扫 DSH checkout 的 `systemPrompt.section(...)` 注册点，输出「段名 / `text` 取值形态（字面量、常量、函数…）/ 读了哪些状态 / 位置」候选表。DSH 升级或新装插件后跑一次，用来发现漏登记的配套段：**`literal` / `const`（不随会话状态变）且讲工具用法的段必须进 `COMPANION_SECTION_MEMBERS`**；读 `agentTeams`/`planState` 的是模式驱动段，不要绑工具；`id` / `call` 与解析不出段名的要人工看那一处。`pnpm scan-sections` |
+| `scripts/gen-dynamic-tools.mjs` | 从官方工具目录章节 + web-app preset 声明生成 `src/host/dynamic-tools.ts`（按 Agent 放行工具的静态定义与 preset 归属，工具目录补读的兜底；`DSH_SRC` 可覆盖 checkout 路径）。**白名单只收 `AgentToolRegistry` 的那十个工具**，普通工具 preset 枚举本来就有，别扩表 |
+| `scripts/scan-sections.mjs` | 扫 DSH checkout 的 `systemPrompt.section(...)` 注册点，输出「段名 / `text` 取值形态（字面量、常量、函数…）/ 读了哪些状态 / 位置」候选表。DSH 升级或新装插件后跑一次，用来发现漏登记的配套段：**`literal` / `const`（不随会话状态变）且讲工具用法的段必须进 `COMPANION_SECTION_MEMBERS`**；读 `agentTeams`/`planState` 的是模式驱动段，默认不绑工具（已定案例外见成员表：`team:policy` 与 `plan:policy` / `plan:status`）；`id` / `call` 与解析不出段名的要人工看那一处。`pnpm scan-sections` |
 | `scripts/harness.mjs` | 离线激活脚手架：按 loader 方式加载 `lib/client.js`，验 id/槽位注册/样式注入/inject face |
 | `locale/*.json` | 仅包级 title/description；**界面文案是硬编码中文，没走 locale 服务** |
 
@@ -111,7 +112,7 @@ Host 与 Client 的文件级清单在各模块文档的组件锚点表。
 | 档位开关（如六个默认行为开关） | `ContextProfile` 字段 + `DEFAULT_PROFILES` 五个预设 + `normalizeProfile` 默认值 | `contract/types.ts` 的 `Profile` + `allOnProfile` + 对应卡片控件 | README 的档位字段说明 + `tests/defaults.test.mjs` |
 | 运行时上下文 | `CONTEXT_ORDER_NAMES`/`CONTEXT_ORDER_FALLBACK` 常量 + 关闭时的同名空影子与 assemble 过滤 | `CONTEXT_SWITCHES` 的中文名/说明 | — |
 | 系统段 | 无需登记（自动发现）；受保护段走专用开关；配套段（`tool:*` / `mcp:<server>` 及 `COMPANION_SECTION_MEMBERS` 里的段）强绑定来源状态，自动隐藏、不单独配置。**关段是「撤回」（保留条目、`text` 置空），不是从装配里删掉**——宿主把省略读作维持原状，删了撤不回已提交的段（见 Host 文档的坑）。新增「段名不带工具名」的配套段要登记进 `tool-guides.ts` 的成员表（漏登记由段来源检测与 `pnpm scan-sections` 提示） | 需要在面板命名时补 `SECTION_OPTIONS` 并标 `companion`（配套段列成只读行 + 绑定明细） | `tests/host.test.mjs` 的成员表、成员展开与名字口径用例；`tests/sections.test.mjs` 的撤回语义用例 |
-| 工具/组归类 | `constants.ts` 组表 + `known-tools.ts`（重跑 `pnpm gen-known-tools`） | `translations.ts` 中文说明 | `tests/defaults.test.mjs` 的组快照 |
+| 工具/组归类 | `constants.ts` 组表 + `known-tools.ts` / `dynamic-tools.ts`（宿主升级后重跑 `pnpm gen-known-tools` 与 `pnpm gen-dynamic-tools`） | `translations.ts` 中文说明 | `tests/defaults.test.mjs` 的组快照 |
 | 注入消息来源 | 自动发现（`injected.ts`）；无需登记 | 面板按 kind 自动补行 | — |
 
 新增/修改面板视觉一律按 Client 文档的「添加或修改 UI 的标准流程」。
