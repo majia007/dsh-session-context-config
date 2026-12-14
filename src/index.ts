@@ -19,6 +19,7 @@ import { randomUUID } from 'node:crypto'
 
 import { BASELINE_SECTION_NAME, baselineSections, type BaselineFlags } from './baseline.ts'
 import { createBaselineRuntime } from './host/baseline-runtime.ts'
+import { decideNewChannels } from './host/channel-decisions.ts'
 import { CHANNELS, LEADING_CONTEXT_KINDS, OFF, PERSONA_SECTION, PERSONA_SUFFIX_SECTION } from './host/constants.ts'
 import { createEnvironmentRuntime } from './host/environment.ts'
 import { createForkInheritance } from './host/fork-inherit.ts'
@@ -307,9 +308,11 @@ export function apply(ctx: HostContext): void {
     const next = args[1] as () => Promise<{ kind?: unknown; messages: Array<{ role?: unknown; source?: { kind?: unknown }; content?: unknown }> }>
     const decision = await next()
     if (decision.kind === 'reject' || payload.signal?.aborted || !payload.agent) return decision
+    // 通道过滤、自动发现与新类型决策都只作用于根会话(档位不套用子代理)。
+    if (!kit.isRootAgent(payload.agent)) return decision
     // 过滤前先记账:被关掉的通道也要能在面板清单里看到内容,否则用户不知道自己
-    // 挡掉了什么。只记根会话(档位也只作用于根会话)。
-    if (kit.isRootAgent(payload.agent) && Array.isArray(decision.messages)) {
+    // 挡掉了什么。
+    if (Array.isArray(decision.messages)) {
       const fresh = decision.messages.filter((message) => {
         if (!message || typeof message !== 'object') return false
         if (observedMessages.has(message)) return false
@@ -319,6 +322,14 @@ export function apply(ctx: HostContext): void {
       injected.observe(fresh, profileOf(payload.agent)?.id ?? 'none')
     }
     const profile = profileOf(payload.agent)
+    // 「新发现的类型默认拦截」(档位开关 autoBlockNewChannels):第一次见到某个 source.kind
+    // 就按策略当场决策——拦截记 off、放行记 on。决策写进 channels 之后就是配置,策略再改
+    // 也不回改它;本次请求按返回的决策立即过滤(判据见 host/channel-decisions.ts)。
+    if (profile) {
+      const decisions = decideNewChannels(decision.messages, profile)
+      // 立即落盘:本次请求已经按新决策过滤,重启后不能又把它当成「新类型」重新决策一遍。
+      if (decisions.length > 0) store.persistNow()
+    }
     const blocked = new Set<unknown>()
     const channels = (profile as { channels?: Record<string, string> } | null)?.channels ?? {}
     // 已知两条通道的键是界面 id,映射到 source.kind;其余键本身就是 source.kind,

@@ -349,12 +349,24 @@ test('状态归一化：版本不符整份作废，重复 id 去掉，坏引用�
     baseline: { environmentFacts: false },
   }).profiles[0]
   assert.deepEqual(explicit.contexts, { 'sandbox:policy': false })
-  // channels 的键就是 source.kind:已知 id 与第三方 kind 都保留,非 off 不落盘。
+  // channels 是「kind -> 决策」:off=拦截、on=放行。落盘的 on 表示「这个 kind 已经
+  // 决策过」——新类型默认拦截只处理没有键的新类型,所以放行也要显式记下来。
+  // 其它取值(例如误写的 defer)读入即丢,不当成任何一种决策。
   const channels = normalizeState({
     version: 4,
-    profiles: [{ id: 'a', channels: { timeContext: 'off', 'third-party-kind': 'off', ignored: 'on' } }],
+    profiles: [{ id: 'a', channels: { timeContext: 'off', 'third-party-kind': 'off', allowed: 'on', broken: 'defer' } }],
   }).profiles[0]
-  assert.deepEqual(channels.channels, { timeContext: 'off', 'third-party-kind': 'off' })
+  assert.deepEqual(channels.channels, { timeContext: 'off', 'third-party-kind': 'off', allowed: 'on' })
+  // 新类型默认拦截:只认显式 true,缺失与坏值一律落回 false(放行)。
+  const blockFlags = normalizeState({
+    version: 4,
+    profiles: [
+      { id: 'a', autoBlockNewChannels: true },
+      { id: 'b', autoBlockNewChannels: 'yes' },
+      { id: 'c' },
+    ],
+  }).profiles
+  assert.deepEqual(blockFlags.map((item) => item.autoBlockNewChannels), [true, false, false])
   // tool_search 由插件自动管理,旧状态里的键读入即剪掉。
   const cleaned = normalizeState({
     version: 4,

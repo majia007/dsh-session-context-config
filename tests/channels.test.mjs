@@ -7,7 +7,7 @@
  * 再注册一次(prepend),才能包住预设插件。这里用最小假 ctx 固定这个契约。
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -79,10 +79,11 @@ function fakeAgent() {
   return { agent, registrations }
 }
 
-/** 写一份档位状态并跑一次 pre-step 过滤器;返回交给宿主的消息序列。 */
+/** 写一份档位状态并跑一次 pre-step 过滤器;返回交给宿主的消息序列与落盘后的状态。 */
 async function runFilter(profileExtra, messages) {
   const home = mkdtempSync(join(tmpdir(), 'scc-channels-'))
-  writeFileSync(join(home, 'session-context-config.json'), JSON.stringify({
+  const stateFile = join(home, 'session-context-config.json')
+  writeFileSync(stateFile, JSON.stringify({
     version: 4,
     lastUsedId: 'demo',
     profiles: [{
@@ -121,7 +122,11 @@ async function runFilter(profileExtra, messages) {
     assert.equal(channel.options?.prepend, true)
 
     const result = await channel.listener({ agent }, async () => ({ kind: 'enter', messages }))
-    return result.messages
+    return {
+      messages: result.messages,
+      // 决策走 persistNow(同步落盘),过滤器返回时文件里已经有记录。
+      readState: () => JSON.parse(readFileSync(stateFile, 'utf8')),
+    }
   } finally {
     if (previousHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previousHome
@@ -130,20 +135,23 @@ async function runFilter(profileExtra, messages) {
 
 const kindsOf = (messages) => messages.map((message) => message.source.kind)
 
+/** 带 role/content 的注入消息:决策与面板清单都只认这种形状(与真实请求一致)。 */
+const injected = (kind, body = `${kind} 正文`) => ({ role: 'user', source: { kind }, content: [{ type: 'text', text: body }] })
+
 test('通道关闭：agent 作用域过滤器包住后挂的 time-context，两类消息都被滤掉', async () => {
-  const kinds = kindsOf(await runFilter(
+  const kinds = kindsOf((await runFilter(
     { channels: { workspaceInstructions: 'off', timeContext: 'off' } },
     [
       { source: { kind: 'user' } },
       { source: { kind: 'time-context' } },
       { source: { kind: 'agent-instructions' } },
     ],
-  ))
+  )).messages)
   assert.deepEqual(kinds, ['user'])
 })
 
 test('发送顺序：injectedFirst=true 按固定优先级前移起始上下文，时间采样/技能正文/用户消息保持原位', async () => {
-  const messages = await runFilter({ injectedFirst: true }, [
+  const messages = (await runFilter({ injectedFirst: true }, [
     { source: { kind: 'user' } },
     { source: { kind: 'skill-invocation' } },
     { source: { kind: 'runtime-context' } },
@@ -152,7 +160,7 @@ test('发送顺序：injectedFirst=true 按固定优先级前移起始上下文�
     { source: { kind: 'agent-instructions', tag: 'base' } },
     { source: { kind: 'agent-instructions', tag: 'update' } },
     { source: { kind: 'subagent-settled' } },
-  ])
+  ])).messages
   // 前移顺序由 LEADING_CONTEXT_KINDS 固定(全局指令 → 技能目录 → 运行时快照),不看宿主
   // 给的先后;同类之间保持宿主顺序(指令的 baseline 与更新不能被换序)。时间采样每轮都变、
   // 前移没有收益还会把时间戳放到它所描述的消息之前;技能正文与运行期通知同宿主顺序。
@@ -163,17 +171,62 @@ test('发送顺序：injectedFirst=true 按固定优先级前移起始上下文�
 })
 
 test('发送顺序：没有用户消息的批次（工具续跑）不前移', async () => {
-  const kinds = kindsOf(await runFilter({ injectedFirst: true }, [
+  const kinds = kindsOf((await runFilter({ injectedFirst: true }, [
     { source: { kind: 'subagent-settled' } },
     { source: { kind: 'runtime-context' } },
-  ]))
+  ])).messages)
   assert.deepEqual(kinds, ['subagent-settled', 'runtime-context'])
 })
 
 test('发送顺序：默认（字段缺省）保持宿主顺序', async () => {
-  const kinds = kindsOf(await runFilter({}, [
+  const kinds = kindsOf((await runFilter({}, [
     { source: { kind: 'user' } },
     { source: { kind: 'agent-instructions' } },
-  ]))
+  ])).messages)
   assert.deepEqual(kinds, ['user', 'agent-instructions'])
+})
+
+test('新发现的类型默认拦截：首次出现就挡下本次请求，并落盘一条关闭记录', async () => {
+  const { messages, readState } = await runFilter(
+    { autoBlockNewChannels: true },
+    [injected('user', '人类输入'), injected('goal-round-driver')],
+  )
+  assert.deepEqual(kindsOf(messages), ['user'])
+  assert.deepEqual(readState().profiles[0].channels, { 'goal-round-driver': 'off' })
+})
+
+test('新类型默认放行：照常进入请求，并落盘一条开启记录', async () => {
+  const { messages, readState } = await runFilter(
+    {},
+    [injected('user', '人类输入'), injected('goal-round-driver')],
+  )
+  assert.deepEqual(kindsOf(messages), ['user', 'goal-round-driver'])
+  assert.deepEqual(readState().profiles[0].channels, { 'goal-round-driver': 'on' })
+})
+
+test('已记录的以配置为准：开启默认拦截也不回改之前放行的 kind', async () => {
+  const { messages, readState } = await runFilter(
+    { autoBlockNewChannels: true, channels: { 'goal-round-driver': 'on' } },
+    [injected('user', '人类输入'), injected('goal-round-driver')],
+  )
+  assert.deepEqual(kindsOf(messages), ['user', 'goal-round-driver'])
+  assert.deepEqual(readState().profiles[0].channels, { 'goal-round-driver': 'on' })
+})
+
+test('已记录的以配置为准：关闭默认拦截也照旧拦下之前记录的 kind', async () => {
+  const { messages, readState } = await runFilter(
+    { channels: { 'goal-round-driver': 'off' } },
+    [injected('user', '人类输入'), injected('goal-round-driver')],
+  )
+  assert.deepEqual(kindsOf(messages), ['user'])
+  assert.deepEqual(readState().profiles[0].channels, { 'goal-round-driver': 'off' })
+})
+
+test('已知两条通道不进自动决策：默认拦截不会顺手关掉工作区指令/时间采样', async () => {
+  const { messages, readState } = await runFilter(
+    { autoBlockNewChannels: true },
+    [injected('user', '人类输入'), injected('agent-instructions'), injected('time-context')],
+  )
+  assert.deepEqual(kindsOf(messages), ['user', 'agent-instructions', 'time-context'])
+  assert.deepEqual(readState().profiles[0].channels, {})
 })

@@ -7,6 +7,10 @@
  *
  * 只记录 user 角色;人类输入、审批/问答回执与重试消息不是宿主注入的上下文,跳过,
  * 本插件自己的续轮消息(host/max-tokens-continue.ts)同样跳过。
+ *
+ * `inspectInjected` 是「一条消息算不算注入消息」的唯一判据:清单聚合与「新发现的类型
+ * 默认拦截」(host/channel-decisions.ts)共用它——两边判据一旦分叉,就会出现「面板看得见、策略
+ * 拦不到」或反过来「拦了看不见的东西」。
  */
 import { AUTO_CONTINUE_SOURCE } from './max-tokens-continue.ts'
 
@@ -34,8 +38,8 @@ const TEXT_LIMIT = 4000
  */
 const SKIPPED_KINDS = new Set(['user', 'user-approval', 'user-question-reply', 'retry', AUTO_CONTINUE_SOURCE])
 
-/** 从一条消息里取 user 角色、非人类输入、可展示的文本正文。 */
-function inspect(message: unknown): { kind: string; text: string } | null {
+/** 从一条消息里取 user 角色、非人类输入、可展示的文本正文;不是注入消息时返回 null。 */
+export function inspectInjected(message: unknown): { kind: string; text: string } | null {
   const record = message as {
     role?: unknown
     source?: { kind?: unknown } | null
@@ -71,7 +75,7 @@ export function createInjectedMessages(): InjectedMessages {
       if (!Array.isArray(messages)) return
       const bucket = bucketOf(profileId)
       for (const message of messages) {
-        const entry = inspect(message)
+        const entry = inspectInjected(message)
         if (!entry) continue
         const previous = bucket.get(entry.kind)
         const chars = entry.text.length
@@ -95,7 +99,7 @@ export function collectInjected(messages: unknown): InjectedChannel[] {
   if (!Array.isArray(messages)) return []
   const map = new Map<string, InjectedChannel>()
   for (const message of messages) {
-    const entry = inspect(message)
+    const entry = inspectInjected(message)
     if (!entry) continue
     const previous = map.get(entry.kind)
     const chars = entry.text.length

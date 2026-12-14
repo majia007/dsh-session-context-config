@@ -151,14 +151,19 @@ function normalizeSections(input: unknown): Record<string, boolean> {
   return out
 }
 
-/** 只存 OFF:通道键是 `source.kind`,第三方插件可以随时新增,不能按白名单裁剪;
- *  面板里已知的两条通道只是有专门文案,其余 kind 由自动清单展示。 */
+/**
+ * 通道表是「kind -> 决策」:off = 拦截、on = 放行。
+ *
+ * 键可以是已知通道的界面 id,也可以直接是 `source.kind`——第三方插件随时新增 kind,
+ * 不能按白名单裁剪。**放行也显式记下来**(on):它表示「这个 kind 已经决策过了」,
+ * 「新发现的类型默认拦截」只处理没有键的新类型,改策略不会回改已记录的项。
+ */
 function normalizeChannels(input: unknown): Record<string, string> {
   const out: Record<string, string> = {}
   if (!input || typeof input !== 'object') return out
   for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
     if (typeof key !== 'string' || !key || key === '__proto__') continue
-    if (value === OFF) out[key] = OFF
+    if (value === OFF || value === ON) out[key] = value as string
   }
   return out
 }
@@ -215,6 +220,8 @@ function normalizeProfile(raw: unknown, index: number, legacyEnvironmentFactsOff
     dedupeReadInstructions?: unknown
     /** 是否输出截断后自动续轮;缺省=false(宿主原样)。 */
     autoContinueOnMaxTokens?: unknown
+    /** 是否拦截新发现的注入消息类型;缺省=false(放行)。 */
+    autoBlockNewChannels?: unknown
     /** ask_user_question 等待改写:-1 关闭超时,N>0 秒数;缺省=不介入。 */
     askUserTimeout?: unknown
     /** 超时后的落地方式:'pending'(缺省,问题留可回答)/ 'auto'(按推荐项结算并出队)。 */
@@ -287,6 +294,7 @@ function normalizeProfile(raw: unknown, index: number, legacyEnvironmentFactsOff
     dedupeSkillToolResults: record?.dedupeSkillToolResults === true,
     dedupeReadInstructions: record?.dedupeReadInstructions === true,
     autoContinueOnMaxTokens: record?.autoContinueOnMaxTokens === true,
+    autoBlockNewChannels: record?.autoBlockNewChannels === true,
     // ask_user_question 改写:只接受 -1 或正整数秒;其它值(0、负数、小数、字符串)读入即丢,
     // 落回「不介入」——宁可保持宿主行为,也不要拿坏值去注册遮蔽工具。
     ...(typeof record?.askUserTimeout === 'number' && Number.isInteger(record.askUserTimeout)

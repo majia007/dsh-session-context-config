@@ -85,6 +85,14 @@ export interface ContextProfile {
    */
   autoContinueOnMaxTokens: boolean
   /**
+   * 新发现的注入消息类型默认拦截(默认 false = 放行)。
+   *
+   * pre-step 第一次见到某个 `source.kind` 时按它当场决策并写进 `channels`:拦截记 `off`
+   * (本次请求就滤掉),放行记 `on`。决策之后就是配置,改这个开关不回改已记录的 kind
+   * (判据见 `host/channel-decisions.ts`)。
+   */
+  autoBlockNewChannels: boolean
+  /**
    * `ask_user_question` 的档位改写(缺省 = 不介入,保持宿主 legacy 行为):
    * - `-1`:关闭超时,无限期等待;卡片仍带调用 id(断线后保留、草稿不丢、提交失败可见)。
    * - `N > 0`:前台等待 N 秒,到点按 `askUserTimeoutMode` 落地。
@@ -323,6 +331,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeSkillToolResults: false,
     dedupeReadInstructions: false,
     autoContinueOnMaxTokens: false,
+    autoBlockNewChannels: false,
     groups: { workflow: DEFER, goal: DEFER, schedule: DEFER, mcp: DEFER, devtools: DEFER, other: DEFER },
     servers: {},
     tools: {},
@@ -342,6 +351,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeSkillToolResults: false,
     dedupeReadInstructions: false,
     autoContinueOnMaxTokens: false,
+    autoBlockNewChannels: false,
     groups: { workflow: OFF, goal: OFF, schedule: OFF, mcp: DEFER, devtools: OFF, other: DEFER },
     servers: {},
     tools: {},
@@ -362,6 +372,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeSkillToolResults: false,
     dedupeReadInstructions: false,
     autoContinueOnMaxTokens: false,
+    autoBlockNewChannels: false,
     groups: {
       interaction: OFF,
       skill: OFF,
@@ -398,6 +409,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeSkillToolResults: true,
     dedupeReadInstructions: true,
     autoContinueOnMaxTokens: true,
+    autoBlockNewChannels: false,
     groups: {
       files: FORCE,
       search: OFF,
@@ -449,6 +461,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeSkillToolResults: false,
     dedupeReadInstructions: true,
     autoContinueOnMaxTokens: true,
+    autoBlockNewChannels: false,
     groups: {
       files: FORCE,
       search: OFF,
@@ -495,6 +508,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeSkillToolResults: false,
     dedupeReadInstructions: false,
     autoContinueOnMaxTokens: false,
+    autoBlockNewChannels: false,
     sections: {
       'harness:source': false,
       'app:web-surface': false,

@@ -218,6 +218,12 @@ test('ask 超时后的落地方式:只认 pending / auto,坏值读入即丢', ()
   assert.equal(state.profiles[2].askUserTimeout, -1)
 })
 
+test('默认预设：新发现的注入类型默认放行（不拦截）', () => {
+  for (const id of ['full', 'lean', 'minimal', 'lite', 'zen', 'chat']) {
+    assert.equal(profileById(id).autoBlockNewChannels, false, `${id} 默认不拦截新类型`)
+  }
+})
+
 test('默认预设：行为改写开关按档位取值，不统一置否', () => {
   // 完整/精简/极简/Chat 保持宿主默认行为。
   for (const id of ['full', 'lean', 'minimal', 'chat']) {
