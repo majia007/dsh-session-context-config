@@ -1,6 +1,7 @@
 import { GROUPS, SEARCH_TOOL_NAME } from './constants.ts'
-import { definitionTokens, firstSentence, groupOf, placeholderTokens, serverOf, worthDeferring } from './tools.ts'
+import { definitionTokens, firstSentence, groupOf, isDeferredPlaceholder, placeholderTokens, serverOf, worthDeferring } from './tools.ts'
 import { isReservedTool } from '../tool-names.ts'
+import { DYNAMIC_TOOL_DEFINITIONS } from './dynamic-tools.ts'
 import { readToolSchemas } from './tool-table.ts'
 import type { SourceIndex, ToolSource } from './sources.ts'
 import type { HostContext } from '../types.ts'
@@ -114,6 +115,63 @@ export function createCatalog(ctx: HostContext, note: (source: string, error: un
         union.get(tool.name)!.modes.push(preset.id)
       }
     }
+    // 补充目录:按 Agent 放行的工具(上游 AgentToolRegistry,如 team_task_* / web_fetch /
+    // exit_plan_mode)只对被 set() 过的 Agent 可见,preset 作用域的枚举恒为空集——上面
+    // 按 preset 读目录根本列不出来(实测 team_task_* 在面板里整行缺失)。三路补读:
+    // ① 无作用域视图列出全部已注册工具(全局行注册的放行注册表,如 tool-agent-team),
+    //    这些工具在每个 preset 的作用域链里都可达,modes 记为全部 preset;
+    // ② live Agent 的视图(preset 拥有的放行注册表,如 tool-web / plan-mode 的工具
+    //    只在该 Agent 被放行时出现),记到该 Agent 所属 preset 名下。
+    // 本插件给延迟工具注册在 Agent 作用域的占位不是原定义,②跳过占位条目(原定义已在
+    // preset 并集里或由 ①补上),免得面板拿占位描述算体量。
+    const addSupplement = (schema: { name?: unknown; description?: unknown; parameters?: unknown }, presetIds: string[]): void => {
+      const name = String(schema.name ?? '')
+      if (!name || name === SEARCH_TOOL_NAME || union.has(name)) return
+      const entry = toolEntry(schema)
+      entry.modes = [...presetIds]
+      union.set(name, entry)
+      for (const preset of presets) {
+        if (!presetIds.includes(preset.id)) continue
+        preset.tools.push({ ...entry })
+      }
+    }
+    try {
+      const raw = readToolSchemas(ctx.tools) as Array<{ name?: unknown; description?: unknown; parameters?: unknown }>
+      for (const schema of raw) addSupplement(schema, presets.map((preset) => preset.id))
+    } catch (error) {
+      note('catalog:unscoped', error)
+    }
+    const liveAgents = typeof ctx.agents?.list === 'function' ? ctx.agents.list() : []
+    for (const agent of liveAgents) {
+      try {
+        const raw = readToolSchemas(ctx.tools, agent) as Array<{ name?: unknown; description?: unknown; parameters?: unknown }>
+        let ownerPreset: string | null = null
+        try {
+          ownerPreset = (registry as { presetForSession?: (session: unknown) => string | null } | undefined)?.presetForSession?.(agent.session ?? null) ?? null
+        } catch {
+          ownerPreset = null
+        }
+        const presetIds = ownerPreset && presets.some((preset) => preset.id === ownerPreset) ? [ownerPreset] : []
+        for (const schema of raw) {
+          if (isDeferredPlaceholder({ name: String(schema.name ?? ''), description: typeof schema.description === 'string' ? schema.description : undefined, parameters: schema.parameters })) continue
+          addSupplement(schema, presetIds)
+        }
+      } catch (error) {
+        note('catalog:agent', error)
+      }
+    }
+    // ③ 静态兜底:没有任何 live Agent 被放行时上面两路仍缺行(如没人进过计划模式时
+    // exit_plan_mode、没人加载 Office skill 时 document_*)。用随包发布的静态定义补,
+    // 但只对真装载了的包生效。名单拿不到(老桩没有该方法,或注册表读不到)时按「不设门」:
+    // 宁可多列一行(来源 tooltip 会写「当前组合没有装载该包」),也不静默丢掉补读。
+    const loadedPkgs = typeof sources.loadedPackages === 'function' ? sources.loadedPackages() : null
+    for (const def of DYNAMIC_TOOL_DEFINITIONS) {
+      if (union.has(def.name)) continue
+      if (loadedPkgs !== null && !loadedPkgs.has(def.pkg)) continue
+      const presetIds = (def.presets ?? presets.map((preset) => preset.id)).filter((id) => presets.some((preset) => preset.id === id))
+      addSupplement({ name: def.name, description: def.description, parameters: def.parameters }, presetIds)
+    }
+    for (const preset of presets) preset.tools.sort((a, b) => a.name.localeCompare(b.name))
     // 来源按工具名统一解析一次:preset 之间同名工具是同一份注册,归属也相同。
     // 描述一并带上:同名多实现(pwsh)与动态命名的工具要靠它消歧。
     const targets = [...union.values()].map((tool) => ({ name: tool.name, description: tool.description }))

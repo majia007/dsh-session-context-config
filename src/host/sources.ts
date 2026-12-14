@@ -155,6 +155,12 @@ export interface SourceIndex {
   callerPackage(): string | undefined
   /** 已捕获到「注册过工具」的包集合(段来源据此判断「这个包是不是工具提供方」)。 */
   toolPackages(): Set<string>
+  /**
+   * 当前组合里已装载的包名集合(含 agent preset 子树的入口;目录静态兜底据此判断包在不在)。
+   * 注册表读不到时返回 null(调用方按「不设门」处理):本插件自己的 fiber 总在,
+   * 名单为空只可能是读不到,不能把「读不到」当成「没装载」而静默丢掉补读。
+   */
+  loadedPackages(): Set<string> | null
   /** 撤销注册拦截并清空缓存。 */
   dispose(): void
 }
@@ -182,12 +188,20 @@ export function createSourceIndex(ctx: HostContext, note: (source: string, error
 
   const uninstall = installRecorder()
 
-  return { resolve, resolveMany, report, callerPackage, toolPackages, dispose }
+  return { resolve, resolveMany, report, callerPackage, toolPackages, loadedPackages, dispose }
 
   /** 当前调用栈的调用方包名:给 `host/section-sources.ts` 复用同一套栈解析。 */
   function callerPackage(): string | undefined {
     const file = callerFile()
     return file ? packageOfFile(file)?.pkg : undefined
+  }
+
+  /** 当前组合里已装载的包名;静态兜底条目只对真装载了的包生效,免得没装的工具留幻影行。 */
+  function loadedPackages(): Set<string> | null {
+    const entries = loadedEntries()
+    // 本插件自己的入口也是一个 fiber:名单为空 = 注册表形状不符(读不到),不是「什么都没装」。
+    if (entries.length === 0) return null
+    return new Set(entries.map((entry) => entry.pkg))
   }
 
   /** 已捕获的「工具提供方」包集合;段来源用它判断「这个包是不是也管工具」。 */
