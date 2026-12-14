@@ -23,7 +23,7 @@ const MESSAGES = [
   { role: 'assistant', source: { kind: 'model' }, content: [{ type: 'text', text: '模型回复' }] },
 ]
 
-function harness({ extraSchemas = [], exclusive = null, appliedPlan = null, sessionProfile = 'full' } = {}) {
+function harness({ extraSchemas = [], exclusive = null, appliedPlan = null, sessionProfile = 'full', definitionsForPlan = null, originalsFor = null } = {}) {
   const agent = {
     id: 's1',
     sessionId: 's1',
@@ -112,6 +112,9 @@ function harness({ extraSchemas = [], exclusive = null, appliedPlan = null, sess
     ...exclusive === null
       ? {}
       : { exclusiveOf: () => exclusive, rememberExclusive: () => {} },
+    // 档位计划的输入(完整工具表)。不给时走「旧运行时」降级路径:预览只能看到 visibleSchemas。
+    ...definitionsForPlan === null ? {} : { definitionsForPlan },
+    ...originalsFor === null ? {} : { originalsFor },
   }
   const injected = createInjectedMessages()
   // 进程内观察到的、已被通道开关过滤掉的消息也要出现在清单里;按档位分桶。
@@ -333,6 +336,55 @@ test('preview:tool_search 不进档位作用面,清单与 total 都不列它', (
   assert.deepEqual(preview.deferred, ['mcp__srv__call'])
   assert.deepEqual(preview.visible, ['read'])
   assert.equal(preview.hidden.includes('tool_search'), false)
+})
+
+test('preview:按完整工具表算 hidden,不被本插件自己的 restrict 过滤', () => {
+  // 干跑要回答「这个档位会关掉哪些工具」;宿主 getAll 已经按 restrict 裁过,
+  // 拿它当输入会把 hidden 永远算成空、total 只剩当前可见的那几个。
+  const universe = [
+    { name: 'read', description: '读取文件。', parameters: { type: 'object', properties: {} } },
+    { name: 'pwsh', description: '跑命令。', parameters: { type: 'object', properties: {} } },
+  ]
+  const { routes, agent } = harness({ definitionsForPlan: () => universe })
+  const preview = routes.previewFor(agent, 'chat')
+  assert.equal(preview.total, 2)
+  assert.deepEqual(preview.hidden.sort(), ['pwsh', 'read'])
+})
+
+test('preview:当前已延迟的工具(占位定义)仍归入 deferred,不误判成直接可见', () => {
+  const placeholder = {
+    name: 'mcp__srv__call',
+    description: '【延迟】调用远端工具。（完整参数用 tool_search）',
+    parameters: { type: 'object', properties: { target: { type: 'string' } } },
+  }
+  const original = {
+    name: 'mcp__srv__call',
+    description: '调用远端工具。边界与路由提示不进占位。',
+    parameters: { type: 'object', properties: { target: { type: 'string', description: '远端工具名；延迟占位会剥掉这段说明，所以占位一定更小。' } } },
+  }
+  // 有 originalsFor:拿真定义重算 worthDeferring。
+  const withOriginals = harness({
+    definitionsForPlan: () => [placeholder],
+    originalsFor: () => new Map([['mcp__srv__call', original]]),
+  })
+  assert.deepEqual(withOriginals.routes.previewFor(withOriginals.agent, 'full').deferred, ['mcp__srv__call'])
+  // 退化桩没有 originalsFor:识别出占位标记后直接保持 deferred,不拿占位重算。
+  const withoutOriginals = harness({ definitionsForPlan: () => [placeholder] })
+  assert.deepEqual(withoutOriginals.routes.previewFor(withoutOriginals.agent, 'full').deferred, ['mcp__srv__call'])
+})
+
+test('session 状态:被 restrict 挡掉的工具也补一行「关闭」', async () => {
+  // 宿主 getAll 按 restrict 过滤,被隐藏的工具根本不在 visibleSchemas 里;
+  // 不按 plan.hidden 补行的话,弹层只能报「关闭 0」(真机:Chat 档位报「开启 31 · 关闭 0」)。
+  const { routes } = harness({
+    appliedPlan: { hidden: ['pwsh', 'tool_search'], deferred: new Map(), originals: new Map() },
+  })
+  const { body } = await sessionStatus(routes, 's1')
+  const states = new Map(body.tools.map((tool) => [tool.name, tool.state]))
+  assert.equal(states.get('pwsh'), 'off')
+  assert.equal(states.get('read'), 'on')
+  // tool_search 由 planFor 自动管理,补行时也不能列。
+  assert.equal(states.has('tool_search'), false)
 })
 
 test('session 状态:未套用档位的会话不回落 lastUsedId', async () => {

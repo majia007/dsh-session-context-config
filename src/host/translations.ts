@@ -5,17 +5,21 @@
  * 落到新 key,旧译文不会被误用。缓存落在 $DSH_HOME 下的独立文件,与档位状态解耦。
  *
  * 模型走宿主已配置的默认模型:agentDefaultModel.currentSelection() → llm.prepareCall,
- * 与 dsh-web-extract 同一条链路;没有默认模型时静默失败,面板保持英文。
+ * 与 dsh-web-extract 同一条链路;没有默认模型时报错,面板保持英文并显示原因。
+ *
+ * 不设超时、不传 `maxTokens`:工具描述可以很长,译文预算与耗时交给模型自身默认。
+ * 终止原因必须判读(见 `finishFailure`),半截译文不能当成成功写进缓存。
  */
 import { join } from 'node:path'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homeDirectory } from './state.ts'
 import type { HostContext } from '../types.ts'
 
-const CACHE_VERSION = 1
+// 2:旧版把 `finish` 忽略掉了,缓存里可能存着被 800-token 截断或中止时的半截译文;
+// 升版本让整份旧缓存失效(只影响下次打开面板时重翻一遍,不丢用户配置)。
+const CACHE_VERSION = 2
 const MAX_ENTRIES = 500
 const MAX_SOURCE_CHARS = 8000
-const MAX_OUTPUT_TOKENS = 800
 
 const SYSTEM_PROMPT = [
   '你是翻译器。把用户给出的工具描述翻译成简体中文。',
@@ -46,6 +50,31 @@ interface LlmService {
 
 interface DefaultModelService {
   currentSelection?: () => unknown
+}
+
+/** 宿主 stream 终止 chunk(`finish`)的最小形状:报错/中止的原因只放在这里。 */
+interface FinishReasonLike {
+  kind?: unknown
+  failure?: { message?: unknown; code?: unknown }
+}
+
+/**
+ * 把终止原因翻成给人看的错误文案;正常结束(`stop`)返回 null。
+ *
+ * **必须判读**:宿主把「供应商报错」和「被中止」都只放进 `finish` chunk 而不抛异常
+ * (`llm` 服务的 `adapterStream`),只看 `text-delta` 会把半截译文当成成功、还会写进
+ * 永久缓存;`max-tokens` 同样意味着译文不完整。
+ * @param reason - 最后一条 `finish` 的 `reason`;缺失按正常结束处理。
+ */
+function finishFailure(reason: FinishReasonLike | null): string | null {
+  const kind = typeof reason?.kind === 'string' ? reason.kind : 'stop'
+  if (kind === 'stop') return null
+  const detail = typeof reason?.failure?.message === 'string' && reason.failure.message !== '' ? reason.failure.message : ''
+  const code = typeof reason?.failure?.code === 'string' && reason.failure.code !== '' ? `（${reason.failure.code}）` : ''
+  if (kind === 'error') return `翻译模型调用失败：${detail || '未知错误'}${code}`
+  if (kind === 'aborted') return '翻译模型调用被中止'
+  if (kind === 'max-tokens') return '译文超出模型输出上限，未取到完整结果'
+  return `翻译模型未正常结束（${kind}）`
 }
 
 export interface TranslationRuntime {
@@ -121,18 +150,26 @@ export function createTranslationRuntime(ctx: HostContext, note: (source: string
       }
     })()
     if (typeof llm?.prepareCall !== 'function') throw new Error('llm 服务不可用')
-    const prepared = await llm.prepareCall({ provider: model.provider, model: model.model, maxTokens: MAX_OUTPUT_TOKENS }, signal)
+    // 不传 maxTokens:输出预算交给模型自身的默认上限,翻译不再有人为截断。
+    const prepared = await llm.prepareCall({ provider: model.provider, model: model.model }, signal)
     if (!prepared || typeof prepared.stream !== 'function' || !prepared.config) throw new Error('llm.prepareCall 返回结构无效')
     let output = ''
+    let finish: FinishReasonLike | null = null
     for await (const chunk of prepared.stream({
       ...prepared.config,
       messages: [{ role: 'user', content: [{ type: 'text', text }] }],
       system: SYSTEM_PROMPT,
       signal,
     })) {
-      const typed = chunk as { type?: unknown; text?: unknown }
-      if (typed?.type === 'text-delta') output += String(typed.text ?? '')
+      const typed = chunk as { type?: unknown; text?: unknown; reason?: unknown }
+      if (typed?.type === 'text-delta') {
+        output += String(typed.text ?? '')
+        continue
+      }
+      if (typed?.type === 'finish') finish = (typed.reason ?? null) as FinishReasonLike | null
     }
+    const failure = finishFailure(finish)
+    if (failure !== null) throw new Error(failure)
     const zh = output.trim().replace(/^```(?:json|text)?\s*/i, '').replace(/\s*```$/, '')
     if (!zh) throw new Error('翻译模型没有返回文本')
     return zh

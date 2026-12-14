@@ -39,16 +39,20 @@ function tool(name) {
 /**
  * 假宿主:工具表可增删,记录根作用域注册(tool_search)与事件监听。
  *
- * 关键:`definitions()` 要把 agent 作用域的注册叠回工具表——真机 host 的 view() 就是这样
- * (本作用域影子遮住同名全局工具)。少了这一层,「占位背后的实现是否还在」根本测不出来。
+ * 关键一:`definitions()` 要把 agent 作用域的注册叠回工具表——本作用域的影子遮住同名继承工具。
+ * 关键二:**生效中的 restrict 要过滤继承层**(0.3.0 的 `getAll` 就是 `visible()`,见
+ * `packages/core/tools/src/index.ts`;本作用域注册不受影响)。旧版这里不过滤,于是
+ * 「拿被自己裁过的表重算」这条真机坏路在单测里永远看不见。
  */
-function fakeHost(services = {}) {
+function fakeHost(services = {}, options = {}) {
   const events = new Map()
   const rootRegistrations = []
-  /** definitions = 继承层(全局)注册;shadows = agent 作用域里的影子注册(延迟占位)。 */
-  const state = { definitions: [], shadows: [] }
+  /** definitions = 继承层(全局)注册;shadows = agent 作用域里的影子注册(延迟占位);restrictions = 生效中的 deny。 */
+  const state = { definitions: [], shadows: [], restrictions: [] }
   const host = {
     state,
+    routes: new Map(),
+    emitToolsChange: () => { for (const hook of events.get('tools/change') ?? []) hook.listener() },
     rootRegistrations,
     events,
     ctx: {
@@ -68,8 +72,17 @@ function fakeHost(services = {}) {
           if (index >= 0) hooks.splice(index, 1)
         }
       },
-      inject(_names, callback) {
-        callback({ get: () => undefined, effect: () => () => {} })
+      inject(names, callback) {
+        const webServer = {
+          register(route) {
+            host.routes.set(route.path, route.handler)
+            return () => host.routes.delete(route.path)
+          },
+        }
+        callback({
+          get: (name) => (names.includes('webServer') && name === 'webServer' ? webServer : undefined),
+          effect: () => () => {},
+        })
       },
       effect(fn) {
         const dispose = fn()
@@ -82,12 +95,20 @@ function fakeHost(services = {}) {
         },
         schemas: () => [],
         definitions: () => {
-          const merged = new Map(state.definitions.map((definition) => [definition.name, definition]))
+          const denied = new Set(
+            state.restrictions.filter((record) => !record.disposed).flatMap((record) => [...record.filter.deny ?? []]),
+          )
+          const merged = new Map(
+            state.definitions.filter((definition) => !denied.has(definition.name)).map((definition) => [definition.name, definition]),
+          )
           for (const record of state.shadows) merged.set(record.definition.name, record.definition)
           return [...merged.values()]
         },
-        // 真机 view() 的 restrictableNames 只含继承层,本作用域的影子不在其中。
-        view: () => ({ restrictableNames: state.definitions.map((definition) => definition.name) }),
+        // 0.3.0 没有这个面(宿主整个移除了 restrictableNames):默认不给,只有显式打桩的用例
+        // 才模拟「宿主仍提供继承层名单」的那条旧路径(占位背后还有没有真实现要靠它判)。
+        ...options.view === true
+          ? { view: () => ({ restrictableNames: state.definitions.map((definition) => definition.name) }) }
+          : {},
       },
       agents: {
         list: () => [],
@@ -105,7 +126,7 @@ function fakeHost(services = {}) {
 }
 
 /** 假 agent:注册进宿主共享的 shadows(模拟本作用域影子),同时留档供断言。 */
-function fakeAgent(sessionId, host) {
+function fakeAgent(sessionId, host, options = {}) {
   const registerCalls = []
   const live = host.state.shadows
   const restrictCalls = []
@@ -131,8 +152,13 @@ function fakeAgent(sessionId, host) {
       restrict(filter) {
         const record = { filter, disposed: false }
         restrictCalls.push(record)
+        // 真机 restrict 会进该作用域的层,宿主 getAll 随即按它过滤继承工具。
+        host.state.restrictions.push(record)
+        // 真机 ScopedLayers.effect 每次增/撤 restrict 都会同步派发 tools/change。
+        if (options.emitOnRestrict === true) host.emitToolsChange()
         return () => {
           record.disposed = true
+          if (options.emitOnRestrict === true) host.emitToolsChange()
         }
       },
     },
@@ -189,7 +215,9 @@ function profile(id, session, groups) {
 
 test('工具表变化只增量刷新:已注册的延迟工具保持原定义对象,新工具补注册', async () => {
   await withHome([profile('defer-all', 's1', { devtools: 'defer' })], async () => {
-    const host = fakeHost()
+    // 这条用例覆盖「宿主仍提供继承层名单」的路径:占位背后还有没有真实现要靠它判。
+    // 0.3.0 已经去掉那个面,退化行为见下一条 restrict 用例。
+    const host = fakeHost({}, { view: true })
     host.state.definitions = [tool('plugin_manager'), tool('read')]
     apply(host.ctx)
 
@@ -261,9 +289,73 @@ test('hidden 面变化时重建 restrict,但不触碰延迟工具的注册对象
   })
 })
 
+test('restrict 生效后重算仍按完整工具表:不能把 hidden 算成「当前可见那批」', async () => {
+  // 真机现场(0.3.0):Chat 档位的会话 chip 报「开启 31 · 关闭 0」,而该会话请求里恰好是
+  // 另外 18 个工具——宿主的 getAll 会按本插件的 restrict 过滤,重算若直接拿它当输入,
+  // hidden 就变成「当前可见那批」,新旧 restrict 一撤一建,两个集合整个对调。
+  await withHome([profile('hide-devtools', 's4', { devtools: 'off' })], async () => {
+    const host = fakeHost()
+    host.state.definitions = [tool('plugin_manager'), tool('cordis_inspect_query'), tool('read')]
+    apply(host.ctx)
+
+    const fake = fakeAgent('s4', host)
+    host.ctx.agents.roots = () => [fake.agent]
+    host.ctx.agents.list = () => [fake.agent]
+    await host.events.get('agent/created')?.[0]?.listener({ agent: fake.agent })
+
+    // 初始:两个 devtools 工具被隐藏,read 可见(getAll 视图里只剩 read)。
+    assert.deepEqual(fake.restrictCalls.at(-1).filter.deny.sort(), ['cordis_inspect_query', 'plugin_manager'])
+    assert.deepEqual(host.ctx.tools.definitions().map((definition) => definition.name), ['read'])
+
+    // 任意一次工具表变化触发重算(新增一个不属于任何关闭组的工具)。
+    host.state.definitions = [...host.state.definitions, tool('web_search')]
+    for (const hook of host.events.get('tools/change') ?? []) hook.listener()
+    await tick()
+
+    // 关键:重算后隐藏的仍是两个 devtools 工具,不能被换成「read」。
+    assert.deepEqual(fake.restrictCalls.at(-1).filter.deny.sort(), ['cordis_inspect_query', 'plugin_manager'])
+    assert.deepEqual(host.ctx.tools.definitions().map((definition) => definition.name).sort(), ['read', 'web_search'])
+  })
+})
+
+test('definitionsForPlan 临时撤/装回 restrict 挂在重入守卫里:只读预览不触发去抖 refresh', async () => {
+  await withHome([profile('hide-devtools', 's5', { devtools: 'off' })], async () => {
+    const host = fakeHost()
+    host.state.definitions = [tool('plugin_manager'), tool('read')]
+    apply(host.ctx)
+
+    const fake = fakeAgent('s5', host, { emitOnRestrict: true })
+    host.ctx.agents.list = () => [fake.agent]
+    await host.events.get('agent/created')?.[0]?.listener({ agent: fake.agent })
+    assert.equal(fake.restrictCalls.length, 1)
+
+    const previewHandler = host.routes.get('/session-context-config/api/preview')
+    assert.equal(typeof previewHandler, 'function')
+    const response = {
+      status: 0,
+      body: '',
+      writeHead(status) { this.status = status },
+      end(body) { this.body = String(body ?? '') },
+    }
+    await previewHandler({
+      method: 'GET',
+      url: 'http://127.0.0.1:29697/session-context-config/api/preview?id=s5&profile=hide-devtools',
+      headers: { host: '127.0.0.1:29697' },
+    }, response)
+    assert.equal(response.status, 200)
+    assert.deepEqual(JSON.parse(response.body).hidden, ['plugin_manager'])
+    // 预览期间临时撤掉并装回一次 restrict(计数 1 → 2);300ms 后不得再被自触发的 tools/change 拉进 refresh。
+    assert.equal(fake.restrictCalls.length, 2)
+    await tick()
+    assert.equal(fake.restrictCalls.length, 2, '只读预览不应触发去抖 refresh')
+    assert.equal(fake.restrictCalls[1].disposed, false)
+  })
+})
+
 test('背后实现卸载时撤掉该占位;同名工具重新注册后按新定义重建', async () => {
   await withHome([profile('defer-all', 's3', { devtools: 'defer' })], async () => {
-    const host = fakeHost()
+    // 同上:这条依赖「占位背后还有没有真实现」的判据,只有提供继承层名单的宿主才做得到。
+    const host = fakeHost({}, { view: true })
     host.state.definitions = [tool('plugin_manager'), tool('read')]
     apply(host.ctx)
 

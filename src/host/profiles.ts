@@ -92,6 +92,12 @@ export interface ProfileRuntime {
   applyTo(agent: AgentLike, profileId: string): Promise<ApplyPlan>
   /** 工具表变化后的增量刷新:只动新增/消失的延迟工具与 hidden 面,未变化的保持原注册对象。 */
   refresh(agent: AgentLike): void
+  /**
+   * 档位计划的输入:完整工具表(读前撤掉本插件自己的 restrict,读完装回)。
+   * 需要「本该有哪些工具」的地方(刷新、干跑预览)必须走它——`visibleSchemas` 拿到的是
+   * 已经按 restrict 裁过的视图,拿去重算会把 hidden 与可见集对调。
+   */
+  definitionsForPlan(agent: AgentLike): ToolDefinitionLike[]
   release(agent: AgentLike): void
   planOf(agent: AgentLike): { profileId: string; plan: ApplyPlan } | null
   deferredFor(agent: AgentLike): Map<string, string>
@@ -265,14 +271,10 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
   /**
    * 继承层(全局 + 预设父作用域)注册的工具名;拿不到工具视图时返回 null。
    *
-   * `restrictableNames` 恰好只含继承层:注册在本作用域里的东西(延迟占位)不在其中。
-   * 因此它还能回答「占位背后是否还有真实实现」——`definitionsOf` 里本作用域的影子会让
-   * 该名字永远可见,看不出真实实现已经卸载。
-   *
-   * ⚠️ 宿主把 `tools.view()` 标成 TS `private`(rc.5 与 master 一致),运行时方法仍在。
-   * 公开面 `definitions()` 拿不到 `restrictableNames`,没有等价替代;此处按「依赖私有
-   * 成员」处理:两处都判空 + try/catch,宿主改成 `#view` 或改名时降级为 undefined
-   * (planFor 按「拿不到继承层名单」走),不会崩。宿主升级后按 checkout 复核这个入口。
+   * ⚠️ 0.3.0 起宿主**没有** `ctx.tools.view()`:整个 `restrictableNames` 面被移除,只剩内部的
+   * `names().restrictable`(checkout 的 `packages/core/tools/src/index.ts`)。这里因此恒返回
+   * null,只作为「宿主以后恢复公开面」时的额外名字来源保留——**计划输入绝不能依赖它**:
+   * 完整工具表由 `definitionsForPlan` 负责(先撤掉本插件自己的 restrict 再读)。
    */
   function inheritedNames(agent: AgentLike): Set<string> | null {
     const view = (ctx.tools as { view?: (scope: unknown) => { restrictableNames?: Iterable<string> } | undefined }).view
@@ -283,6 +285,48 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
       return new Set(snapshot.restrictableNames)
     } catch {
       return null
+    }
+  }
+
+  /**
+   * 读一次「档位计划的输入」:不受本插件 restrict 过滤的完整工具表。
+   *
+   * ⚠️ 宿主的 `ctx.tools.getAll(scope)` 会按该作用域的 restrict 过滤(`visible()` 里逐层
+   * `admits`),而本插件正是用 restrict 隐藏工具。拿着被自己裁过的表重算,hidden 就退化成
+   * 「当前可见的那批」:旧 restrict 一撤、新的一建,两个集合整个对调(真机现场:Chat 档位的
+   * 会话 chip 报「开启 31 · 关闭 0」,而该会话请求里恰好是另外 18 个工具)。所以读表前先撤掉
+   * 自己那份 restrict,读完按 entry 里当前的 plan 原样装回——同步完成,模型看不到中间态。
+   */
+  function definitionsForPlan(agent: AgentLike): ToolDefinitionLike[] {
+    const sessionId = kit.sessionIdOf(agent)
+    const entry = sessionId ? applied.get(sessionId) : undefined
+    const previous = entry?.hiddenDispose ?? null
+    if (!entry || previous === null) return kit.definitionsOf(agent)
+    // 临时撤掉再装回 restrict 会经宿主 ScopedLayers 同步派发 tools/change;
+    // 必须放进重入守卫,否则一次只读的 /api/preview 会触发 300ms 后的全量去抖 refresh。
+    applying += 1
+    try {
+      entry.hiddenDispose = null
+      try {
+        previous()
+      } catch (error) {
+        note('restrict dispose', error)
+      }
+      try {
+        return kit.definitionsOf(agent)
+      } finally {
+        const agentCtx = agent.ctx
+        const hidden = entry.plan?.hidden ?? []
+        if (agentCtx && hidden.length > 0) {
+          try {
+            entry.hiddenDispose = agentCtx.tools.restrict({ deny: hidden }) as () => void
+          } catch (error) {
+            note('restrict', error)
+          }
+        }
+      }
+    } finally {
+      applying -= 1
     }
   }
 
@@ -558,6 +602,18 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
     if (!profile) return
     applying += 1
     try {
+      // 先把本插件自己的 restrict 撤掉再读表:宿主的 getAll 会按作用域的 restrict 过滤
+      // (`visible()`),不撤就只能读到「当前可见的那批」,重算出来的 hidden 于是与它一模一样,
+      // 旧 restrict 一撤、新的一建,两个集合整个对调(详见 definitionsForPlan)。
+      const previous = entry.hiddenDispose
+      entry.hiddenDispose = null
+      if (previous !== null) {
+        try {
+          previous()
+        } catch (error) {
+          note('restrict dispose', error)
+        }
+      }
       const definitions = kit.definitionsOf(agent)
       const inherited = inheritedNames(agent)
       const byName = new Map(definitions.map((definition) => [definition.name, definition]))
@@ -577,9 +633,11 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
           note(`defer:${toolName}`, error)
         }
       }
-      // 消失的延迟工具(背后实现已卸载,或被隐藏):只撤它自己,别人的注册身份不动。
-      // 判据不能只看 definitions:占位是注册在本作用域里的同名影子,会让该名字在
-      // definitions 里一直可见;能证明「背后还有真实实现」的只有继承层名单。
+      // 消失的延迟工具:只撤它自己,别人的注册身份不动。判据分两种宿主:
+      // - 宿主提供继承层名单(旧版 `view().restrictableNames`) → 名单里没有 = 背后实现已卸载;
+      // - 0.3.0 没有那个面 → 只能看完整表,而占位本身就在表里(agent 作用域的注册遮着同名工具),
+      //   所以「背后实现卸载」这一档分不出来,按「还在」保守处理:宁可留一个仍可执行的占位,
+      //   也不要把还在的工具撤掉(见 src/host/AGENTS.md 的已知限制)。
       for (const [toolName, record] of [...entry.deferred]) {
         const backed = inherited === null || inherited.has(toolName)
         if (backed && plan.deferred.has(toolName)) continue
@@ -595,29 +653,28 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
       // 摘要以注册簿为准:已延迟工具的 definitions 是占位描述,重算会把【延迟】再套一层。
       for (const [toolName, record] of entry.deferred) plan.deferred.set(toolName, record.summary)
 
-      const sameHidden =
-        plan.hidden.length === entry.plan.hidden.length && plan.hidden.every((name) => entry.plan.hidden.includes(name))
-      if (!sameHidden) {
-        if (entry.hiddenDispose) {
-          try {
-            entry.hiddenDispose()
-          } catch (error) {
-            note('restrict dispose', error)
-          }
-          entry.hiddenDispose = null
-        }
-        if (plan.hidden.length > 0) {
-          try {
-            entry.hiddenDispose = agentCtx.tools.restrict({ deny: plan.hidden }) as () => void
-          } catch (error) {
-            note('restrict', error)
-          }
+      // restrict 必须按新计划重建:上面为了读到完整表已经把它撤掉,「集合没变就不动」不再成立。
+      // restrict 只影响被 deny 的名字、不动其它工具的注册身份,所以重建对 step 准入集无害。
+      if (plan.hidden.length > 0) {
+        try {
+          entry.hiddenDispose = agentCtx.tools.restrict({ deny: plan.hidden }) as () => void
+        } catch (error) {
+          note('restrict', error)
         }
       }
       entry.plan = plan
       syncToolSearch()
     } catch (error) {
       note('refresh', error)
+      // 上面为了读表已经撤掉 restrict:重算半路失败时按旧计划装回去(fail-safe),
+      // 否则该会话会带着「本该隐藏的工具」继续跑,而面板仍报旧状态。
+      if (entry.hiddenDispose === null && entry.plan.hidden.length > 0) {
+        try {
+          entry.hiddenDispose = agentCtx.tools.restrict({ deny: entry.plan.hidden }) as () => void
+        } catch (restoreError) {
+          note('restrict', restoreError)
+        }
+      }
     } finally {
       applying -= 1
     }
@@ -774,6 +831,7 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
     planFor,
     applyTo,
     refresh,
+    definitionsForPlan,
     release,
     planOf,
     deferredFor,

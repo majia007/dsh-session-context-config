@@ -2,7 +2,7 @@ import { CHANNELS, DEFAULT_PROFILES, DEFER, OFF, ON, SEARCH_TOOL_NAME, VERSION, 
 import { createCatalog } from './catalog.ts'
 import { fenceRequest, prepareFence } from './connection-fence.ts'
 import { collectInjected, type InjectedChannel, type InjectedMessages } from './injected.ts'
-import { effectiveState, groupOf, serverOf, summaryFor, worthDeferring } from './tools.ts'
+import { effectiveState, groupOf, isDeferredPlaceholder, serverOf, summaryFor, worthDeferring } from './tools.ts'
 import { isReservedTool } from '../tool-names.ts'
 import { isCompanionSectionName } from '../tool-guides.ts'
 import { mcpServerNames } from './mcp-servers.ts'
@@ -423,8 +423,16 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
 
   function previewFor(agent: AgentLike, profileId: string): Record<string, unknown> {
     const profile = profileId === 'none' ? null : profiles.profileById(profileId)
+    // 干跑要的是「本该有哪些工具」:必须读完整表,不能用已经按本插件 restrict 裁过的
+    // visibleSchemas——那样 hidden 永远算成空、total 只剩当前可见的那几个(见 definitionsForPlan)。
+    const universe = typeof profiles.definitionsForPlan === 'function'
+      ? profiles.definitionsForPlan(agent)
+      : kit.visibleSchemas(agent)
+    // 已经延迟的工具在 agent 作用域里看到的是本插件自己的占位;算值不值得延迟必须拿真定义
+    // (与 planFor 同口径),否则占位会再套一层【延迟】而被误判成「不省 token → 直接可见」。
+    const originals = typeof profiles.originalsFor === 'function' ? profiles.originalsFor(agent) : undefined
     // tool_search 由 planFor 自动注入/隐藏,不属于档位作用面;干跑清单与 total 都不列它。
-    const schemas = kit.visibleSchemas(agent).filter((schema) => schema.name !== SEARCH_TOOL_NAME)
+    const schemas = universe.filter((schema) => schema.name !== SEARCH_TOOL_NAME)
     if (!profile) {
       return {
         ok: true,
@@ -452,10 +460,14 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
       if (stateOfTool === OFF) hidden.push(schema.name)
       else if (stateOfTool === DEFER) {
         // 与 planFor 同一条判据:占位省不过标记成本的工具运行时不延迟,干跑也不能报成延迟。
-        const description = typeof schema.description === 'string' ? schema.description : undefined
-        const definition = { name: schema.name, description, parameters: schema.parameters }
-        if (worthDeferring(definition, summaryFor(profile as ContextProfile, schema.name, description))) deferred.push(schema.name)
-        else visible.push(schema.name)
+        const raw = originals?.get(schema.name) ?? schema
+        const description = typeof raw.description === 'string' ? raw.description : undefined
+        const definition = { name: schema.name, description, parameters: raw.parameters }
+        if (isDeferredPlaceholder(definition) || worthDeferring(definition, summaryFor(profile as ContextProfile, schema.name, description))) {
+          deferred.push(schema.name)
+        } else {
+          visible.push(schema.name)
+        }
       } else visible.push(schema.name)
     }
     return { ok: true, profileId, total: schemas.length, hidden, deferred, readonly, visible }
@@ -506,17 +518,24 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
         const deferred = entry?.plan?.deferred ?? new Map()
         const hidden = new Set(entry?.plan?.hidden ?? [])
         const loaded = profiles.loadedNamesOf(agent)
-        const tools = kit.visibleSchemas(agent)
-          .filter((schema) => schema.name !== SEARCH_TOOL_NAME)
-          .map((schema) => ({
-            name: schema.name,
-            group: groupOf(schema.name),
-            server: serverOf(schema.name),
-            // 保留名恒为 on:planFor 不会把它放进 hidden/deferred,面板据此渲染只读行。
-            state: isReservedTool(schema.name) ? ON : hidden.has(schema.name) ? OFF : deferred.has(schema.name) ? DEFER : ON,
-            readonly: isReservedTool(schema.name),
-            loaded: loaded.has(schema.name),
-          }))
+        const schemas = kit.visibleSchemas(agent).filter((schema) => schema.name !== SEARCH_TOOL_NAME)
+        const tools = schemas.map((schema) => ({
+          name: schema.name,
+          group: groupOf(schema.name),
+          server: serverOf(schema.name),
+          // 保留名恒为 on:planFor 不会把它放进 hidden/deferred,面板据此渲染只读行。
+          state: isReservedTool(schema.name) ? ON : hidden.has(schema.name) ? OFF : deferred.has(schema.name) ? DEFER : ON,
+          readonly: isReservedTool(schema.name),
+          loaded: loaded.has(schema.name),
+        }))
+        // 被 restrict 挡掉的名字不在宿主 getAll 的视图里:不补行的话弹层只能报「关闭 0」,
+        // 用户看不出 Chat 这类档位到底关掉了什么(实测症状:「开启 31 · 关闭 0」)。
+        // 名字与分组用 groupOf / serverOf 现算,不需要 schema;tool_search 不列(同上面那条过滤)。
+        const listed = new Set(schemas.map((schema) => schema.name))
+        for (const name of hidden) {
+          if (listed.has(name) || name === SEARCH_TOOL_NAME) continue
+          tools.push({ name, group: groupOf(name), server: serverOf(name), state: OFF, readonly: isReservedTool(name), loaded: false })
+        }
         return sendJson(response, 200, {
           ok: true,
           sessionId,
@@ -630,7 +649,7 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
     }
   }
 
-  /** 按需翻译一段工具描述(仅面板显示用)。命中缓存立即返回;没配默认模型时 ok:false。 */
+  /** 按需翻译一段工具描述(仅面板显示用)。命中缓存立即返回;没配默认模型或模型报错时回 ok:false 与原因。 */
   const handleTranslate: RouteHandler = async (request, response) => {
     try {
       if (!guard(request, response)) return
@@ -644,14 +663,9 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
       if (!text.trim()) return sendJson(response, 400, { ok: false, error: 'text required' })
       const cached = translations.lookup(text)
       if (cached !== null) return sendJson(response, 200, { ok: true, zh: cached, cached: true })
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), 30000)
-      try {
-        const zh = await translations.translate(text, controller.signal)
-        sendJson(response, 200, { ok: true, zh, cached: false })
-      } finally {
-        clearTimeout(timer)
-      }
+      // 不设超时:译文耗时随描述长度与模型档位走,慢的时候要几分钟;失败原因原样回给面板。
+      const zh = await translations.translate(text)
+      sendJson(response, 200, { ok: true, zh, cached: false })
     } catch (error) {
       sendJson(response, 200, { ok: false, error: messageOf(error) })
     }
