@@ -921,8 +921,8 @@ export function DefaultBehaviorCard({ profile, patch, askUser }: { profile: Prof
       }),
       title: '已读工作区指令去重',
       meta: dedupeRead ? '跳过已读' : '宿主默认',
-      desc: '模型用 read 完整读过某个 AGENTS.md 后，宿主在后续文件触碰时仍会把同一份正文再注入一次。开启后，与已读内容相同的「Additional instructions from」不再注入；文件改动后的更新与删除通知仍保留。',
-      tooltip: '判定依据是本会话里 read 完整读过（从头读到尾、无截断）且内容摘要一致；只作用于根会话，记录不落盘，重启或恢复会话后需要重新读过才生效。',
+      desc: '模型用 read 整份读过某个 AGENTS.md 后，宿主在后续文件触碰时仍会把同一份正文再注入一次。开启后，与已读内容一致的「Additional instructions from」不再注入；文件改动后的更新与删除通知仍保留。',
+      tooltip: '判定依据是本会话里 read 从第 1 行开始读（未显式只读一段）且可见内容一致：被单行上限截断的长行按同一上限重渲染后比对，被大小上限截断时只比已读前段（read 输出自带续读提示）。只作用于根会话，记录不落盘，重启或恢复会话后需要重新读过才生效。',
     }),
     h(
       'div',

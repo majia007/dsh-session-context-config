@@ -13,6 +13,8 @@ export interface AgentLike {
     id?: unknown
     sessionId?: unknown
     header?: Record<string, unknown> | null
+    /** 当前模型可见的事件序列;已读去重核对读取证据是否还在上下文里。老宿主可能没有。 */
+    surface?: { nodes?: readonly number[] } | null
     /** 即将发送的历史(只走 surface 派生);技能注入去重按它判定。老宿主可能没有。 */
     deriveMessages?: () => unknown
     /** fork 继承前缀的事件条数(seeded 会话);fork 认亲按它切前缀。老宿主可能没有。 */

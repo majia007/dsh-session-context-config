@@ -70,7 +70,7 @@ export function apply(ctx: HostContext): void {
   const sectionSources = createSectionSources(ctx, sources, note)
   const store = createStateStore(note)
   const kit = createSessionKit(ctx, note)
-  // 已读工作区指令去重:记录模型完整读过的文件与内容摘要(见 host/instructions.ts)。
+  // 已读工作区指令去重:记录模型整份读过的文件与可见内容指纹(见 host/instructions.ts)。
   const readInstructions = createReadInstructionTracker(kit, note)
   // 输出截断后自动续轮:按会话记连续超长次数(档位开关 autoContinueOnMaxTokens)。
   const autoContinue = createMaxTokensContinuation()
@@ -212,7 +212,7 @@ export function apply(ctx: HostContext): void {
   })
 
   // 已读工作区指令去重(档位开关 dedupeReadInstructions,默认关):read 的结果只在
-  // 工具执行后出现,pre-step 看不到,所以先按 tools/result 记录「完整读取 + 内容摘要」。
+  // 工具执行后出现,pre-step 看不到,所以先按 tools/result 记录「整份读取的可见内容指纹」。
   ctx.on('tools/result', (...args: never[]) => {
     readInstructions.observe(args[0], args[1])
   })
@@ -356,9 +356,10 @@ export function apply(ctx: HostContext): void {
       }
     }
     // 已读工作区指令去重(档位开关,默认关):宿主的 agent-instructions 在文件触碰后
-    // 会把同一份 AGENTS.md 再注入一次;模型已用 read 完整读过时,同内容的
-    // `Additional instructions from:` 直接剔除。只删这一种——文件改动后的 Updated 与
-    // 删除通知仍要进入上下文。判据是内容摘要,不是只看路径(见 host/instructions.ts)。
+    // 会把同一份 AGENTS.md 再注入一次;模型已用 read 整份读过(含长行截断与上限前段)时,
+    // 同内容的 `Additional instructions from:` 直接剔除。只删这一种——文件改动后的
+    // Updated 与删除通知仍要进入上下文。判据是 read 可见内容指纹,不是只看路径
+    // (见 host/instructions.ts)。
     if ((profile as { dedupeReadInstructions?: unknown } | null)?.dedupeReadInstructions === true) {
       try {
         messages = pruneInstructionMessages(messages, payload.agent as AgentLike, readInstructions, kit)

@@ -147,7 +147,7 @@ server = 关闭       → 关闭
 | 注入消息前置 | `injectedFirst`（`false`） | 工作区指令、运行时快照、技能目录三类起始上下文排到用户消息之前 |
 | 用户 /技能名 注入去重 | `injectDuplicateSkills`（`true`，语义相反） | 同一份技能正文已在可见历史里时，跳过 `/技能名` 的重复注入 |
 | skill 工具结果去重 | `dedupeSkillToolResults`（`false`） | `skill` 工具结果的同正文已在可见历史里时，只回一行「已加载」 |
-| 已读工作区指令去重 | `dedupeReadInstructions`（`false`） | 模型已完整 read 过的 AGENTS.md 再被注入 `Additional instructions from:` 时跳过 |
+| 已读工作区指令去重 | `dedupeReadInstructions`（`false`） | 模型用 `read` 整份读过的 AGENTS.md 再被注入 `Additional instructions from:` 时跳过（含长行/大小上限截断） |
 | 调整 ask_user_question 超时时间 | `askUserTimeout`（未设置 = 不介入）+ `askUserTimeoutMode`（`pending`） | 接管等待：秒数留空 = 不设期限；填 N = N 秒后按模式落地——`pending` 返回 pending、问题仍可回答；`auto` 按推荐项结算、问题出队 |
 | 输出截断后自动续轮 | `autoContinueOnMaxTokens`（`false`） | 因输出 token 上限截断时自动发「继续」，连续 3 次超长就停 |
 
@@ -179,12 +179,14 @@ server = 关闭       → 关闭
 
 #### 已读工作区指令去重
 
-宿主的 `agent-instructions` 会在文件触碰（read/write/edit）后，把被触碰文件目录链上的 `AGENTS.md` 以「Additional instructions from」再注入一次。模型刚用 `read` 完整读过同一份全文时，这次注入就是纯重复。开启后：
+宿主的 `agent-instructions` 会在文件触碰（read/write/edit）后，把被触碰文件目录链上的 `AGENTS.md` 以「Additional instructions from」再注入一次。模型刚用 `read` 整份读过同一份全文时，这次注入就是纯重复。开启后：
 
-- 只删 `Additional instructions from:` 这一种 section，且要求「路径 + 内容摘要」都一致：read 之后文件被改过时摘要不同，注入保留——旧 read 已过时，不能吞掉新指令。
+- 只删 `Additional instructions from:` 这一种 section，且要求「路径 + read 可见内容指纹」一致：read 之后文件被改过时内容不同，注入保留——旧 read 已过时，不能吞掉新指令。
 - 文件更新通知（`Updated instructions from:`）与删除通知（`Instructions removed:`）永远保留。
-- 「完整读取」= read 从第 1 行读到最后一行、没有行内截断；用 offset/limit 只读了一段不算。
-- 记录只在本进程内、按会话保存；重启桌面或恢复会话后需要重新读过才生效。只作用于根会话，子代理自己的 read 不记录。
+- 「整份读取」= `read` 从第 1 行开始读、且没有用 `limit` 显式限制到总行数以内；`offset` 不是 1、或显式 `limit` 小于总行数只读一段的不算。
+- `read` 把超长行截断（行尾有 `... (line truncated to N chars)` 标记）时不视为没读完：比对时按同一上限重渲染注入正文再比指纹。
+- 文件超过 `read` 的大小或行数上限、只返回了前段（`Output capped` / `Showing lines 1-x of y`）时，按已读前段比对，并要求注入正文总行数仍等于读取时的总行数（未读尾部增删行会保留注入）。`read` 结果自带续读提示；这类被剪掉的注入不会补发未读尾部（需要后续行时按提示续读）；指纹看不出被截掉的行尾或未读尾部只改内容不改行数的改动。
+- 记录只在本进程内、按会话保存；重启桌面或恢复会话后需要重新读过才生效。只作用于根会话，子代理自己的 read 不记录；PTC 程序里的嵌套 read 也不记录。剪枝还要求那次读取仍在会话可见面里——压缩把 read 结果移出上下文后，同一份内容会重新注入。
 
 #### 调整 ask_user_question 超时时间
 

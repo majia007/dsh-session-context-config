@@ -63,7 +63,7 @@ export interface Profile {
   injectedFirst?: boolean
   /** 是否对 skill 工具结果去重;缺省 false=宿主原样。 */
   dedupeSkillToolResults?: boolean
-  /** 是否跳过已完整 read 过的同内容工作区指令;缺省 false=宿主原样。 */
+  /** 是否跳过已用 read 整份读过的同内容工作区指令(含 read 截断前段);缺省 false=宿主原样。 */
   dedupeReadInstructions?: boolean
   /** 输出截断后是否自动续轮;缺省 false=宿主原样(停在提示行等人发「继续」)。 */
   autoContinueOnMaxTokens?: boolean
