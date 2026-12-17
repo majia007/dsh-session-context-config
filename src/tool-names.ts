@@ -14,8 +14,9 @@
  * 所以 Host 半边与 client bundle 都能直接 import（与 `tool-guides.ts` / `tokens.ts` 同一层用法）。
  *
  * 这张表只放「宿主声明了保留」的名字；**不要**按「PTC 相关」自行扩大：`cua_run_code` 是普通的
- * PTC 程序工具（computer-use 注册），没有保留名约束。DSH 升级后按 checkout 的 `RUN_CODE_NAME`
- * 与那两处 throw 复核。
+ * PTC 程序工具（computer-use 注册），没有保留名约束——正常路径由宿主视图拦截；只有
+ * `tool-exec-host` 在位降级时它才因拦不住而显示为只读（原因走 `toolState`/`readonlyReason`，
+ * 不进这张保留名表）。DSH 升级后按 checkout 的 `RUN_CODE_NAME` 与那两处 throw 复核。
  */
 export const RESERVED_TOOL_NAMES: ReadonlySet<string> = new Set(['run_code'])
 

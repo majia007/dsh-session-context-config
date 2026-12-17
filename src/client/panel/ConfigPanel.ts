@@ -501,6 +501,9 @@ export function ConfigPanel(props: { closePanel?: () => void }): ReactElement {
   const unboundSections = snapshot.unboundSections ?? []
   // 拦截没装上时「没有未登记项」不可信:必须单独提示,否则面板的安静会被读成「没有漏项」。
   const sectionCaptureBroken = snapshot.sectionSources !== undefined && snapshot.sectionSources.patched === false
+  // 工具状态拦截降级(如装了 tool-exec-host)时 Host 会下发原因与拦不住的工具名;面板顶部说明。
+  const toolState = snapshot.toolState
+  const toolStateDegraded = toolState?.degraded === true || (toolState?.blocked?.length ?? 0) > 0
 
   const perMode = snapshot.presets.map((preset) => ({
     id: preset.id,
@@ -616,6 +619,21 @@ export function ConfigPanel(props: { closePanel?: () => void }): ReactElement {
             { className: styles.card, 'data-kind': 'section-capture' },
             h('h2', { className: styles.cardTitle }, '配套段检测未生效'),
             h('p', { className: styles.hint }, '没能拦截 systemPrompt.section 的注册，当前发现不了未登记的配套段——上面没有告警不代表没有漏项。重新载入插件后点「重新读取」。'),
+          )
+        : null,
+      toolStateDegraded
+        ? h(
+            'section',
+            { className: styles.card, 'data-kind': 'tool-state-degraded' },
+            h('h2', { className: styles.cardTitle }, toolState?.degraded === true ? '工具状态拦截已降级' : '部分工具无法修改'),
+            h('p', { className: styles.hint }, toolState?.reason ?? toolState?.blockedReason ?? '当前组合下部分工具无法延迟或关闭，相关行已设为只读。'),
+            (toolState?.blocked?.length ?? 0) > 0
+              ? h(
+                  'ul',
+                  { className: styles.diagList },
+                  ...(toolState?.blocked ?? []).map((name) => h('li', { key: name }, name)),
+                )
+              : null,
           )
         : null,
       h(

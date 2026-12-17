@@ -30,6 +30,8 @@ export interface CatalogTool {
   deferWorthwhile?: boolean
   /** 宿主保留名（PTC 程序入口）：档位不能隐藏/延迟/遮蔽它，面板渲染成只读行。旧快照没有该字段。 */
   readonly?: boolean
+  /** 只读行的原因；旧 Host 或缺省时保留名走内置文案。 */
+  readonlyReason?: string
   modes?: string[]
   source?: ToolSource
 }
@@ -173,6 +175,14 @@ export interface Snapshot {
   sectionSources?: { patched: boolean; captured: number }
   /** ask_user_question 改写的可用性:官方参数结构与基线一致才可配置;旧宿主可能不返回。 */
   askUser?: AskToolStatus
+  /** 工具状态拦截的落地方式与降级信息;旧 Host 不返回。 */
+  toolState?: {
+    mode: 'host-view' | 'legacy' | 'degraded'
+    degraded: boolean
+    reason: string | null
+    blockedReason: string | null
+    blocked: string[]
+  }
   live: LiveSession[]
   diagnostics: unknown[]
 }
@@ -195,5 +205,5 @@ export interface SessionStatus {
   /** 档位是否真的作用在本会话上;旧 Host 不返回该字段时按 true 处理。 */
   applied: boolean
   blank: boolean
-  tools: Array<{ name: string; group: string; server: string | null; state: string; readonly?: boolean; loaded: boolean }>
+  tools: Array<{ name: string; group: string; server: string | null; state: string; readonly?: boolean; readonlyReason?: string; loaded: boolean }>
 }

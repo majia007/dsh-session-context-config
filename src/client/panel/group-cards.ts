@@ -62,8 +62,8 @@ function sourceLine(tool: CatalogTool): ReactElement {
 }
 
 export function toolRow(tool: CatalogTool, profile: Profile, setToolState: (toolName: string, state: string) => void): ReactElement {
-  // 宿主保留名(PTC 程序入口):档位不能隐藏/延迟/遮蔽它(写进 restrict 会让宿主整条抛错),
-  // 所以这一行只读——分段选择禁用并写明原因,不让它看起来能关却关不掉。
+  // 宿主保留名(PTC 程序入口)与降级路径下拦不住的工具:这一行只读——分段选择禁用并写明原因,
+  // 不让它看起来能关却关不掉。原因由 Host 下发(缺省是旧 Host 的保留名文案)。
   // 生效状态与「本行选择」都按开启:存量档位里记过的 off/defer 既不会生效,写成「本行选择：关闭」
   // 会把宿主的保留说成组 / server 的覆盖,是假信息。
   const readonly = tool.readonly === true
@@ -99,7 +99,7 @@ export function toolRow(tool: CatalogTool, profile: Profile, setToolState: (tool
           'span',
           { className: `${styles.control} ${styles.controlReadonly}` },
           control,
-          h('span', { className: styles.readonlyNote }, 'PTC 程序入口，由预设决定，不可在此关闭'),
+          h('span', { className: styles.readonlyNote }, tool.readonlyReason ?? 'PTC 程序入口，由预设决定，不可在此关闭'),
         )
       : h('span', { className: styles.control }, control),
   )

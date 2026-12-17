@@ -14,11 +14,12 @@ export const NONE = 'none'
 
 export const STATE_LABEL: Record<string, string> = { on: '开启', defer: '延迟', off: '关闭', force: '开启' }
 
-export function effective(profile: Partial<Profile>, tool: { name: string; group: string; server?: string | null }): string {
+export function effective(profile: Partial<Profile>, tool: { name: string; group: string; server?: string | null; readonly?: boolean }): string {
   // 宿主保留名不进档位作用面:名单来自 `../tool-names.ts`(Host 与 Client 共用一份,改一侧必改另一侧)。
   // Host 的 planFor 直接跳过(既隐藏不了也延迟不了),这里必须同样返回开启——否则面板会把它
   // 显示成「关闭」而它实际一直可见,又成了「看起来能关、其实没关」。
-  if (isReservedTool(tool.name)) return ON
+  // 降级拦截时 Host 同样把拦不住的工具从计划剔除并标 readonly:这里与 Host 计划同口径恒为开启。
+  if (tool.readonly === true || isReservedTool(tool.name)) return ON
   const groupState = profile.groups?.[tool.group] ?? ON
   const serverState = tool.server ? profile.servers?.[tool.server] ?? ON : ON
   const toolState = profile.tools?.[tool.name] ?? ON

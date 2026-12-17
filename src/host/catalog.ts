@@ -4,7 +4,7 @@ import { isReservedTool } from '../tool-names.ts'
 import { DYNAMIC_TOOL_DEFINITIONS } from './dynamic-tools.ts'
 import { readToolSchemas } from './tool-table.ts'
 import type { SourceIndex, ToolSource } from './sources.ts'
-import type { HostContext } from '../types.ts'
+import type { AgentLike, HostContext } from '../types.ts'
 
 export interface CatalogTool {
   name: string
@@ -20,6 +20,8 @@ export interface CatalogTool {
   modes: string[]
   /** 宿主保留名（PTC 程序入口）：档位不能隐藏/延迟/遮蔽它，面板渲染成只读行 + 原因。 */
   readonly: boolean
+  /** 只读原因(保留名由面板用固定文案;降级拦截时由快照按 Host 的降级说明补上)。 */
+  readonlyReason?: string
   /** 工具来源(谁注册的);解析不出时缺省,面板显示「未识别」。 */
   source?: ToolSource
 }
@@ -32,7 +34,12 @@ export interface Catalog {
 }
 
 /** 目录构建:枚举 agent preset 组合的工具表,15 秒缓存。 */
-export function createCatalog(ctx: HostContext, note: (source: string, error: unknown) => void, sources: SourceIndex) {
+export function createCatalog(
+  ctx: HostContext,
+  note: (source: string, error: unknown) => void,
+  sources: SourceIndex,
+  definitionsForPlan?: (agent: AgentLike) => readonly { name?: unknown; description?: unknown; parameters?: unknown }[],
+) {
   let catalogCache: { at: number; value: Catalog } | null = null
 
   function toolEntry(schema: { name?: unknown; description?: unknown; parameters?: unknown }): CatalogTool {
@@ -144,7 +151,11 @@ export function createCatalog(ctx: HostContext, note: (source: string, error: un
     const liveAgents = typeof ctx.agents?.list === 'function' ? ctx.agents.list() : []
     for (const agent of liveAgents) {
       try {
-        const raw = readToolSchemas(ctx.tools, agent) as Array<{ name?: unknown; description?: unknown; parameters?: unknown }>
+        // 用完整表而不是模型视图:延迟占位会把 cua_run_code 这类只经 agent 作用域 include 提供的
+        // 工具描述换成【延迟】形态,而它又不在 preset 并集里;按视图读会把它从目录里整行漏掉。
+        const raw = (definitionsForPlan
+          ? definitionsForPlan(agent)
+          : readToolSchemas(ctx.tools, agent)) as Array<{ name?: unknown; description?: unknown; parameters?: unknown }>
         let ownerPreset: string | null = null
         try {
           ownerPreset = (registry as { presetForSession?: (session: unknown) => string | null } | undefined)?.presetForSession?.(agent.session ?? null) ?? null

@@ -2,7 +2,8 @@ import { ASK_TOOL_NAME, CONTEXT_ORDER_FALLBACK, CONTEXT_ORDER_NAMES, DEFER, OFF,
 import { createAskShadowRuntime, type AskToolStatus } from './ask-shadow.ts'
 import type { StateStore } from './state-store.ts'
 import type { SessionKit } from './sessions.ts'
-import { effectiveState, isDeferredPlaceholder, placehold, serverOf, summaryFor, groupOf, worthDeferring, type ToolDefinitionLike } from './tools.ts'
+import { effectiveState, isDeferredPlaceholder, placehold, serverOf, summaryFor, groupOf, withPlaceholder, worthDeferring, type ToolDefinitionLike } from './tools.ts'
+import { createProfileToolView, type ProfileToolView } from './tool-view.ts'
 import { isReservedTool } from '../tool-names.ts'
 import { detectShellTool } from './environment-facts.ts'
 import type { AgentLike, AgentContext, HostContext, ToolDefinition } from '../types.ts'
@@ -75,6 +76,16 @@ export interface AppliedEntry {
   deferred: Map<string, DeferredRegistration>
   /** hidden 面的整体 restrict 撤销器;restrict 只影响被 deny 的名字,不改变其它工具的注册身份。 */
   hiddenDispose: (() => void) | null
+  /** 宿主视图拦截(新路径);旧路径/降级时为 null。 */
+  toolView: ProfileToolView | null
+  /** 宿主 `setHosts` 的撤销器(新路径);旧路径为 null。 */
+  hostViewDispose: (() => void) | null
+  /** 视图派生用的可变配置:刷新时原地更新,保持派生回调与占位缓存的对象身份。 */
+  viewState: ToolViewState | null
+  /** 降级/旧路径下确认无法拦截的工具名(同作用域 include 等):不进 plan,面板只读并说明原因。 */
+  unmodifiable: Set<string>
+  /** 本插件自己注册在 agent 作用域的条目(延迟占位、ask 遮蔽);降级探测时不能把它们误判成外部贡献。 */
+  ownRegistrations: Set<string>
   dispose(): void
 }
 
@@ -83,6 +94,26 @@ interface DeferredRegistration {
   summary: string
   dispose: () => void
 }
+
+interface ToolViewState {
+  profile: ContextProfile | null
+  byName: Map<string, ToolDefinitionLike>
+}
+
+export interface ToolStateMode {
+  mode: 'host-view' | 'legacy' | 'degraded'
+  degraded: boolean
+  /** 面板顶部的降级说明;未降级为 null。 */
+  reason: string | null
+  /** 只读工具行上的原因;没有只读项为 null。 */
+  blockedReason: string | null
+  /** 降级/旧路径下确认无法延迟或关闭的工具名。 */
+  blocked: string[]
+}
+
+const TOOL_VIEW_DEGRADED_REASON = '检测到执行主机切换插件（tool-exec-host）已启用，本插件已降级为旧的工具注册方式：由作用域 include 提供的工具（如 CUA 的 cua_run_code）无法延迟或关闭，相关工具行已设为只读。'
+const TOOL_VIEW_DEGRADED_BLOCKED = '因启用了执行主机切换（tool-exec-host），工具状态拦截已降级，该工具无法延迟或关闭'
+const TOOL_VIEW_LEGACY_BLOCKED = '当前宿主不支持工具视图拦截，且该工具由作用域 include 或本作用域注册提供，无法延迟或关闭'
 
 /** 档位应用运行时:计划计算、按 agent 应用/撤销、tool_search 注册与查询面。 */
 export interface ProfileRuntime {
@@ -116,6 +147,8 @@ export interface ProfileRuntime {
   exclusiveOf(agent: AgentLike): ExclusivePrompt | null | undefined
   /** 记下快照干跑装配看到的独占段;已有的非空结果不会被 null 覆盖(接管后装配里看不到它)。 */
   rememberExclusive(agent: AgentLike, value: ExclusivePrompt | null): void
+  /** 当前工具状态拦截的落地方式与降级信息(面板提示与只读行说明用)。 */
+  toolStateMode(): ToolStateMode
   applied: Map<string, AppliedEntry>
   /** 正在执行 applyTo(重入守卫:tools/change 自己触发的变更不再回环处理)。 */
   readonly isApplying: boolean
@@ -174,6 +207,133 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
   let disposed = false
 
   /**
+   * 宿主是否装了 `tool-exec-host`(执行主机切换)。它同样占用 `ctx.tools.setHosts()` 的
+   * 最近 host 槽位;我们的视图装到 agent 作用域会盖住它的 `resolveHost`,让远端执行失效,
+   * 所以检测到它就放弃宿主视图、回退旧的 register/restrict 实现,并在界面说明降级。
+   */
+  function execHostPresent(): boolean {
+    try {
+      return ctx.get('toolExecHosts') !== undefined
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * 旧路径下探测「本作用域自己的贡献」:临时用 restrict 拒绝全部继承工具后,仍留在可见表里的
+   * 名字就是同作用域 include 或 own 注册(例如 CUA 并进 agent 作用域的 `cua_run_code`)。
+   * 旧路径的 register 会与它们撞名、restrict 又管不到它们,只能如实记为不可修改。
+   * 只在降级模式调用,避免正常路径多一次 restrict/tools-change。
+   */
+  function probeOwnScopeNames(agentCtx: AgentContext, agent: AgentLike, definitions: ToolDefinitionLike[], ignore?: ReadonlySet<string>): Set<string> {
+    const names = definitions
+      .map((definition) => definition.name)
+      .filter((name): name is string => typeof name === 'string' && name.length > 0 && !isReservedTool(name))
+    if (names.length === 0) return new Set()
+    let dispose: (() => void) | undefined
+    try {
+      dispose = agentCtx.tools.restrict({ deny: names }) as (() => void) | undefined
+      const visible = kit.visibleSchemas(agent)
+      return new Set(visible
+        .map((schema) => String(schema?.name ?? ''))
+        .filter((name) => name.length > 0 && ignore?.has(name) !== true))
+    } catch (error) {
+      note('probe tool scope', error)
+      return new Set()
+    } finally {
+      try {
+        dispose?.()
+      } catch (error) {
+        note('probe tool scope dispose', error)
+      }
+    }
+  }
+
+  /** 新路径的视图:同一份 derive 回调在刷新期间保持稳定,未变化的占位才能沿用对象身份。 */
+  function createHostView(plan: ApplyPlan, profile: ContextProfile, byName: Map<string, ToolDefinitionLike>): { view: ProfileToolView; state: ToolViewState } {
+    const state: ToolViewState = { profile, byName }
+    const view = createProfileToolView({
+      plan,
+      derive: (name, original, summary) => deferredShape(state.profile, state.byName, name, original as ToolDefinitionLike, summary),
+      signature: (name) => name === ASK_TOOL_NAME && typeof state.profile?.askUserTimeout === 'number'
+        ? `${state.profile.askUserTimeout}|${state.profile.askUserTimeoutMode ?? 'pending'}`
+        : '',
+    })
+    return { view, state }
+  }
+
+  /**
+   * 旧路径(含 tool-exec-host 降级):agent 作用域 register 占位 + restrict 隐藏。
+   * 同作用域 include 的工具既撞不了名也挡不住,如实收进 unmodifiable 并从计划里剔除。
+   */
+  function applyLegacyToolState(
+    agentCtx: AgentContext,
+    agent: AgentLike,
+    profile: ContextProfile | null,
+    definitions: ToolDefinitionLike[],
+    extraNames: Iterable<string> | undefined,
+    previousOriginals: Map<string, ToolDefinitionLike> | undefined,
+    ownRegistrations?: ReadonlySet<string>,
+  ): { plan: ApplyPlan; deferred: Map<string, DeferredRegistration>; hiddenDispose: (() => void) | null; unmodifiable: Set<string> } {
+    const byName = new Map(definitions.map((definition) => [definition.name, definition]))
+    const blocked = new Set<string>()
+    if (profile && execHostPresent()) {
+      for (const name of probeOwnScopeNames(agentCtx, agent, definitions, ownRegistrations)) blocked.add(name)
+    }
+    let plan = profile ? planFor(profile, definitions, extraNames, previousOriginals, blocked) : emptyPlan()
+    const deferred = new Map<string, DeferredRegistration>()
+    if (profile) {
+      for (const [toolName, summary] of [...plan.deferred]) {
+        const original = byName.get(toolName) ?? previousOriginals?.get(toolName)
+        if (!original) {
+          plan.deferred.delete(toolName)
+          plan.originals.delete(toolName)
+          continue
+        }
+        try {
+          deferred.set(toolName, { summary, dispose: registerDeferred(agentCtx, profile, byName, toolName, original, summary) })
+        } catch (error) {
+          note(`defer:${toolName}`, error)
+          blocked.add(toolName)
+          plan.deferred.delete(toolName)
+          plan.originals.delete(toolName)
+        }
+      }
+      if (blocked.size > 0) {
+        // 失败项与探测到的同作用域贡献都从档位面剔除;重算让 tool_search 的自动显隐跟着收敛。
+        plan = planFor(profile, definitions, extraNames, previousOriginals, blocked)
+        for (const [toolName, record] of [...deferred]) {
+          if (plan.deferred.has(toolName)) continue
+          deferred.delete(toolName)
+          try {
+            record.dispose()
+          } catch (error) {
+            note('defer dispose', error)
+          }
+        }
+      }
+    }
+    let hiddenDispose: (() => void) | null = null
+    if (plan.hidden.length > 0) {
+      try {
+        hiddenDispose = agentCtx.tools.restrict({ deny: plan.hidden }) as () => void
+        // restrict 对同作用域 own 贡献无效(宿主 visible() 里 own 直接覆盖继承层):仍可见的名字
+        // 就是挡不住的工具,不能继续报成「已关闭」。
+        const visible = new Set(kit.visibleSchemas(agent).map((schema) => String(schema?.name ?? '')))
+        const still = plan.hidden.filter((name) => visible.has(name))
+        if (still.length > 0) {
+          for (const name of still) blocked.add(name)
+          plan = profile ? planFor(profile, definitions, extraNames, previousOriginals, blocked) : emptyPlan()
+          for (const [toolName, record] of deferred) plan.deferred.set(toolName, record.summary)
+        }
+      } catch (error) {
+        note('restrict', error)
+      }
+    }
+    return { plan, deferred, hiddenDispose, unmodifiable: blocked }
+  }
+
+  /**
    * 干跑一次装配,读「该会话的系统提示词是否被预设独占」以及被独占那段的原文。
    *
    * 时机是关键:**必须在注册任何接管段之前探测**——接管一旦生效,装配里就看不到 `complete`
@@ -219,7 +379,7 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
     return store.state.profiles.find((profile) => profile.id === id) ?? null
   }
 
-  function planFor(profile: ContextProfile, definitions: ToolDefinitionLike[], extraNames?: Iterable<string>, previousOriginals?: Map<string, ToolDefinitionLike>): ApplyPlan {
+  function planFor(profile: ContextProfile, definitions: ToolDefinitionLike[], extraNames?: Iterable<string>, previousOriginals?: Map<string, ToolDefinitionLike>, blocked?: ReadonlySet<string>): ApplyPlan {
     const byName = new Map(definitions.map((definition) => [definition.name, definition]))
     const names = new Set<string>([...byName.keys()])
     if (extraNames) for (const name of extraNames) names.add(name)
@@ -231,6 +391,9 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
       // 一次档位应用就此中断),也不能进 deferred(宿主禁止遮蔽)。详见 src/tool-names.ts 的
       // RESERVED_TOOL_NAMES;面板把它们渲染成只读行。
       if (isReservedTool(name)) continue
+      // 降级路径下确认拦不住的工具(同作用域 include 等)不进档位作用面:记进 blocked 只会让
+      // 面板显示一个实际没生效的 off/defer,按「不可修改」处理并交给界面只读说明。
+      if (blocked?.has(name)) continue
       const stateOfTool = effectiveState(profile, name)
       if (stateOfTool === OFF) {
         hidden.push(name)
@@ -300,6 +463,9 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
   function definitionsForPlan(agent: AgentLike): ToolDefinitionLike[] {
     const sessionId = kit.sessionIdOf(agent)
     const entry = sessionId ? applied.get(sessionId) : undefined
+    // 新路径的隐藏/占位在宿主视图上:读完整表必须绕过自己的视图,否则重算拿到的是占位与
+    // 已隐藏集合,会重演旧路径「撤 restrict 前拿被裁过的表」那类对调。
+    if (entry?.toolView) return entry.toolView.bypass(() => kit.definitionsOf(agent))
     const previous = entry?.hiddenDispose ?? null
     if (!entry || previous === null) return kit.definitionsOf(agent)
     // 临时撤掉再装回 restrict 会经宿主 ScopedLayers 同步派发 tools/change;
@@ -338,7 +504,8 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
    * (占位已经占了那个名字),而跳过改写会让延迟档位里的超时配置永远不生效。
    */
   function deferredShape(profile: ContextProfile | null, byName: Map<string, ToolDefinitionLike>, toolName: string, original: ToolDefinitionLike, summary: string): unknown {
-    const fallback = { ...original, ...placehold(original, summary) }
+    // 保留原型与属性描述符:宿主视图路径下原定义可能带 getter/原型方法,普通展开会丢掉它们。
+    const fallback = withPlaceholder(original as ToolDefinitionLike & object, summary)
     const askTimeout = profile?.askUserTimeout
     if (toolName !== ASK_TOOL_NAME || typeof askTimeout !== 'number') return fallback
     const official = byName.get(toolName)
@@ -386,6 +553,13 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
     if (disposed) return emptyPlan()
     // 重入守卫必须先于 release:撤销注册会同步触发 tools/change,守卫之外会白排一次去抖重算。
     applying += 1
+    // 注册阶段拿到的资源先声明在 try 外:任一步抛错时由 catch 按注册逆序全部撤销。
+    let disposers: Array<() => void> = []
+    let deferred = new Map<string, DeferredRegistration>()
+    let hiddenDispose: (() => void) | null = null
+    let hostViewDispose: (() => void) | null = null
+    let plan: ApplyPlan = emptyPlan()
+    let createdEntry: AppliedEntry | null = null
     try {
       release(agent, { quiet: true })
       const agentCtx = agent.ctx
@@ -393,36 +567,34 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
       const definitions = kit.definitionsOf(agent)
       const extraNames = inheritedNames(agent) ?? undefined
       const byName = new Map(definitions.map((definition) => [definition.name, definition]))
-      const plan = profile
-        ? planFor(profile, definitions, extraNames, previousOriginals)
-        : { hidden: [], deferred: new Map<string, string>(), originals: new Map<string, ToolDefinitionLike>() }
-      const disposers: Array<() => void> = []
-      const deferred = new Map<string, DeferredRegistration>()
-      let hiddenDispose: (() => void) | null = null
-
-      if (plan.hidden.length > 0) {
-        // 宿主可能随时新增「不可 deny」的保留名(见 src/tool-names.ts 的 RESERVED_TOOL_NAMES):
-        // 一次抛错不能让整次档位应用中断,降级成「不裁」并留诊断,其余工具/上下文照常落地。
+      let toolView: ProfileToolView | null = null
+      let viewState: ToolViewState | null = null
+      let unmodifiable = new Set<string>()
+      const ownRegistrations = new Set<string>()
+      // 宿主有执行宿主视图、且没装 tool-exec-host 时走新路径:视图位于根注册表之上,
+      // 连 agent 作用域 include 进来的 cua_run_code 也能一起拦截。tool-exec-host 占着
+      // host 槽位时回退旧路径,不覆盖它的 resolveHost(远端执行),并记录降级供面板说明。
+      const supportsHostView = typeof (agentCtx.tools as { setHosts?: unknown }).setHosts === 'function'
+      if (profile !== null && supportsHostView && !execHostPresent()) {
+        const hostPlan = planFor(profile, definitions, extraNames, previousOriginals)
+        const created = createHostView(hostPlan, profile, byName)
         try {
-          hiddenDispose = agentCtx.tools.restrict({ deny: plan.hidden }) as () => void
+          hostViewDispose = agentCtx.tools.setHosts!(created.view.registry) as () => void
+          toolView = created.view
+          viewState = created.state
+          plan = hostPlan
         } catch (error) {
-          note('restrict', error)
+          note('tool view', error)
+          hostViewDispose = null
         }
       }
-
-      // 延迟:在 agent 作用域重新注册一份瘦身定义,遮住继承来的完整定义。
-      // tools 数组本身在整个会话里保持这套占位,加载只往历史里追加完整定义。
-      for (const [toolName, summary] of plan.deferred) {
-        const original = byName.get(toolName) ?? previousOriginals?.get(toolName)
-        if (!original) continue
-        try {
-          deferred.set(toolName, {
-            summary,
-            dispose: registerDeferred(agentCtx, profile, byName, toolName, original, summary),
-          })
-        } catch (error) {
-          note(`defer:${toolName}`, error)
-        }
+      if (toolView === null) {
+        const legacy = applyLegacyToolState(agentCtx, agent, profile, definitions, extraNames, previousOriginals)
+        plan = legacy.plan
+        deferred = legacy.deferred
+        hiddenDispose = legacy.hiddenDispose
+        unmodifiable = legacy.unmodifiable
+        for (const name of deferred.keys()) ownRegistrations.add(name)
       }
 
       if (profile) {
@@ -434,7 +606,10 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
         if (typeof askTimeout === 'number' && !plan.deferred.has(ASK_TOOL_NAME)) {
           try {
             const dispose = ask.register(agent, askTimeout, profile.askUserTimeoutMode === 'auto')
-            if (typeof dispose === 'function') disposers.push(dispose)
+            if (typeof dispose === 'function') {
+              disposers.push(dispose)
+              ownRegistrations.add(ASK_TOOL_NAME)
+            }
           } catch (error) {
             note('ask shadow', error)
           }
@@ -533,7 +708,22 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
         agent,
         deferred,
         hiddenDispose,
+        toolView,
+        hostViewDispose,
+        viewState,
+        unmodifiable,
+        ownRegistrations,
         dispose: () => {
+          if (entry.hostViewDispose) {
+            try {
+              entry.hostViewDispose()
+            } catch (error) {
+              note('dispose:tool view', error)
+            }
+            entry.hostViewDispose = null
+          }
+          entry.toolView = null
+          entry.viewState = null
           for (const record of entry.deferred.values()) {
             try {
               record.dispose()
@@ -559,9 +749,52 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
           }
         },
       }
+      createdEntry = entry
       applied.set(sessionId as string, entry)
       syncToolSearch()
       return plan
+    } catch (error) {
+      // 注册阶段任一步抛错:按注册逆序撤掉已拿到的段/上下文、restrict、占位与宿主视图,
+      // 不写入 applied(否则面板与通道过滤会把半套档位当成已生效),错误原样给调用方。
+      if (createdEntry !== null) {
+        if (applied.get(sessionId as string) === createdEntry) applied.delete(sessionId as string)
+        try {
+          createdEntry.dispose()
+        } catch (disposeError) {
+          note('applyTo dispose', disposeError)
+        }
+      } else {
+        for (const dispose of [...disposers].reverse()) {
+          try {
+            dispose()
+          } catch (disposeError) {
+            note('applyTo dispose', disposeError)
+          }
+        }
+        if (hiddenDispose !== null) {
+          try {
+            hiddenDispose()
+          } catch (disposeError) {
+            note('applyTo dispose', disposeError)
+          }
+        }
+        for (const record of [...deferred.values()].reverse()) {
+          try {
+            record.dispose()
+          } catch (disposeError) {
+            note('applyTo dispose', disposeError)
+          }
+        }
+        if (hostViewDispose !== null) {
+          try {
+            hostViewDispose()
+          } catch (disposeError) {
+            note('applyTo dispose', disposeError)
+          }
+        }
+      }
+      note('applyTo', error)
+      throw error
     } finally {
       applying -= 1
     }
@@ -602,6 +835,76 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
     if (!profile) return
     applying += 1
     try {
+      const supportsHostView = typeof (agentCtx.tools as { setHosts?: unknown }).setHosts === 'function'
+      const wantsHostView = supportsHostView && !execHostPresent()
+      if (entry.toolView !== null) {
+        if (wantsHostView) {
+          // 仍在宿主视图模式:绕过自己的视图读完整表,只更新计划。派生缓存按原定义 + 摘要 +
+          // 附加签名复用,未变化的延迟工具沿用同一份占位对象,当前 step 的准入集不会失效。
+          const definitions = entry.toolView.bypass(() => kit.definitionsOf(agent))
+          const inherited = inheritedNames(agent)
+          const plan = planFor(profile, definitions, inherited ?? undefined, entry.plan.originals)
+          if (entry.viewState) {
+            entry.viewState.profile = profile
+            entry.viewState.byName = new Map(definitions.map((definition) => [definition.name, definition]))
+          }
+          entry.toolView.updatePlan(plan)
+          entry.plan = plan
+          syncToolSearch()
+          return
+        }
+        // tool-exec-host 在运行中出现:撤掉宿主视图,恢复完整表后按旧路径重建工具状态。
+        try {
+          entry.hostViewDispose?.()
+        } catch (error) {
+          note('tool view dispose', error)
+        }
+        entry.hostViewDispose = null
+        entry.toolView = null
+        entry.viewState = null
+        entry.deferred = new Map()
+        entry.hiddenDispose = null
+        entry.unmodifiable = new Set()
+        // ownRegistrations 保留 ask 遮蔽等仍在作用域的注册;宿主视图本身不产生 own 注册。
+      } else if (wantsHostView) {
+        // tool-exec-host 卸载后恢复宿主视图:先撤旧路径的占位/restrict,再装视图。
+        for (const [toolName, record] of entry.deferred) {
+          try {
+            record.dispose()
+          } catch (error) {
+            note('dispose:defer', error)
+          }
+          entry.ownRegistrations.delete(toolName)
+        }
+        entry.deferred.clear()
+        if (entry.hiddenDispose) {
+          try {
+            entry.hiddenDispose()
+          } catch (error) {
+            note('dispose:restrict', error)
+          }
+          entry.hiddenDispose = null
+        }
+        const definitions = kit.definitionsOf(agent)
+        const inherited = inheritedNames(agent)
+        const plan = planFor(profile, definitions, inherited ?? undefined, entry.plan.originals)
+        const created = createHostView(plan, profile, new Map(definitions.map((definition) => [definition.name, definition])))
+        try {
+          entry.hostViewDispose = agentCtx.tools.setHosts!(created.view.registry) as () => void
+          entry.toolView = created.view
+          entry.viewState = created.state
+          entry.plan = plan
+          entry.unmodifiable = new Set()
+          syncToolSearch()
+          return
+        } catch (error) {
+          note('tool view', error)
+          entry.hostViewDispose = null
+          // 视图装不上:继续按旧路径重建(上面已撤掉旧的注册与 restrict)。
+        }
+      }
+
+      // ——旧路径(含 tool-exec-host 降级)的增量刷新 ——
       // 先把本插件自己的 restrict 撤掉再读表:宿主的 getAll 会按作用域的 restrict 过滤
       // (`visible()`),不撤就只能读到「当前可见的那批」,重算出来的 hidden 于是与它一模一样,
       // 旧 restrict 一撤、新的一建,两个集合整个对调(详见 definitionsForPlan)。
@@ -617,7 +920,12 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
       const definitions = kit.definitionsOf(agent)
       const inherited = inheritedNames(agent)
       const byName = new Map(definitions.map((definition) => [definition.name, definition]))
-      const plan = planFor(profile, definitions, inherited ?? undefined, entry.plan.originals)
+      const blocked = new Set<string>()
+      if (execHostPresent()) {
+        for (const name of probeOwnScopeNames(agentCtx, agent, definitions, entry.ownRegistrations)) blocked.add(name)
+      }
+      let plan = planFor(profile, definitions, inherited ?? undefined, entry.plan.originals, blocked)
+      let deferredFailed = false
 
       // 新增的延迟工具:此刻 definitions 里还是完整定义(尚未被自己的占位遮住)。
       for (const [toolName, summary] of plan.deferred) {
@@ -629,8 +937,13 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
             summary,
             dispose: registerDeferred(agentCtx, profile, byName, toolName, original, summary),
           })
+          entry.ownRegistrations.add(toolName)
         } catch (error) {
           note(`defer:${toolName}`, error)
+          blocked.add(toolName)
+          plan.deferred.delete(toolName)
+          plan.originals.delete(toolName)
+          deferredFailed = true
         }
       }
       // 消失的延迟工具:只撤它自己,别人的注册身份不动。判据分两种宿主:
@@ -642,6 +955,7 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
         const backed = inherited === null || inherited.has(toolName)
         if (backed && plan.deferred.has(toolName)) continue
         entry.deferred.delete(toolName)
+        entry.ownRegistrations.delete(toolName)
         plan.deferred.delete(toolName)
         if (!backed) plan.originals.delete(toolName)
         try {
@@ -649,6 +963,11 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
         } catch (error) {
           note('defer dispose', error)
         }
+      }
+      if (deferredFailed) {
+        // 有延迟工具注册失败(例如旧宿主上的同作用域 include):按 blocked 重算,让
+        // tool_search 的自动显隐与 originals 跟着收敛。
+        plan = planFor(profile, definitions, inherited ?? undefined, entry.plan.originals, blocked)
       }
       // 摘要以注册簿为准:已延迟工具的 definitions 是占位描述,重算会把【延迟】再套一层。
       for (const [toolName, record] of entry.deferred) plan.deferred.set(toolName, record.summary)
@@ -658,11 +977,20 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
       if (plan.hidden.length > 0) {
         try {
           entry.hiddenDispose = agentCtx.tools.restrict({ deny: plan.hidden }) as () => void
+          // restrict 管不到同作用域 own 贡献:仍可见的名字如实记为不可修改并从 hidden 剔除。
+          const visible = new Set(kit.visibleSchemas(agent).map((schema) => String(schema?.name ?? '')))
+          const still = plan.hidden.filter((name) => visible.has(name))
+          if (still.length > 0) {
+            for (const name of still) blocked.add(name)
+            plan = planFor(profile, definitions, inherited ?? undefined, entry.plan.originals, blocked)
+            for (const [toolName, record] of entry.deferred) plan.deferred.set(toolName, record.summary)
+          }
         } catch (error) {
           note('restrict', error)
         }
       }
       entry.plan = plan
+      entry.unmodifiable = blocked
       syncToolSearch()
     } catch (error) {
       note('refresh', error)
@@ -810,6 +1138,21 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
     },
   }
 
+  function toolStateMode(): ToolStateMode {
+    const degraded = execHostPresent()
+    const blocked = new Set<string>()
+    for (const entry of applied.values()) for (const name of entry.unmodifiable) blocked.add(name)
+    const supportsHostView = typeof (ctx.tools as { setHosts?: unknown }).setHosts === 'function'
+    const mode = degraded ? 'degraded' : supportsHostView ? 'host-view' : 'legacy'
+    return {
+      mode,
+      degraded,
+      reason: degraded ? TOOL_VIEW_DEGRADED_REASON : null,
+      blockedReason: blocked.size > 0 ? (degraded ? TOOL_VIEW_DEGRADED_BLOCKED : TOOL_VIEW_LEGACY_BLOCKED) : null,
+      blocked: [...blocked].sort(),
+    }
+  }
+
   function dispose(): void {
     disposed = true
     if (toolSearchDispose) {
@@ -842,6 +1185,7 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
     askStatus: ask.status,
     exclusiveOf,
     rememberExclusive,
+    toolStateMode,
     applied,
     get isApplying() {
       return applying > 0

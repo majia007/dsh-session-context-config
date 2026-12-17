@@ -527,6 +527,11 @@ export function apply(ctx: HostContext): void {
       // 名单拿不到(undefined)时前缀成员保守不裁;拿得到就按可见名单判(整族不可见也算隐藏)。
       const toolNames = needsPrefix ? kit.visibleToolNames(agent) : undefined
       const serverNames = bareNames ? mcpServerNames(ctx, note) : undefined
+      const sessionId = kit.sessionIdOf(agent)
+      const appliedEntry = sessionId ? profiles.applied.get(sessionId) : undefined
+      // 降级路径下拦不住的工具(如 tool-exec-host 在位时的 cua_run_code)仍保持注入:
+      // 配套段判定必须把它们按开启处理,否则面板显示「工具仍开启」而它的引导段却被撤回。
+      const blocked = appliedEntry?.unmodifiable && appliedEntry.unmodifiable.size > 0 ? appliedEntry.unmodifiable : undefined
       // 没有 mcpManager(旧宿主/测试桩)时退回按工具名反查 server。
       if (bareNames && serverNames !== undefined && serverNames.size === 0) {
         for (const name of kit.visibleSchemas(agent).map((schema) => schema.name)) {
@@ -534,9 +539,9 @@ export function apply(ctx: HostContext): void {
           if (server !== null) serverNames.add(server)
         }
       }
-      const companionContext = toolNames === undefined && serverNames === undefined
+      const companionContext = toolNames === undefined && serverNames === undefined && blocked === undefined
         ? undefined
-        : { toolNames, serverNames }
+        : { toolNames, serverNames, blocked }
       for (const entry of withFiles.sections) {
         const name = String(entry?.name ?? '')
         if (name && hiddenCompanionSection(profile, name, companionContext)) hiddenGuides.add(name)

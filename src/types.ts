@@ -36,6 +36,8 @@ export interface AgentContext {
   tools: {
     restrict(filter: { deny: string[] }): unknown
     register(definition: unknown): unknown
+    /** 0.3.0 的执行宿主视图安装面;老宿主可能没有,按存在性判形。 */
+    setHosts?(registry: unknown): unknown
   }
   systemPrompt: {
     section(section: Record<string, unknown>): unknown
@@ -95,6 +97,8 @@ export interface HostContext {
   effect(fn: () => () => void, label?: string): void
   tools: {
     register(definition: unknown): () => void
+    /** 0.3.0 的执行宿主视图安装面;老宿主可能没有,按存在性判形。 */
+    setHosts?(registry: unknown): unknown
     /** 0.3.0 的工具表读取面(工具执行器改根注册表后取代 schemas)。 */
     getAll?(agent: unknown): unknown[]
     /** rc.5 及更早的工具表读取面;0.3.0 已移除,按运行时判形兜底。 */

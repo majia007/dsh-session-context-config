@@ -114,7 +114,9 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
   const { ctx, store, kit, profiles, sources, sectionSources, translations, injected, note, diagnostics } = deps
   // 预热准入子作用域:0.3.0 的 admit() 读 connection.authentication,首跳前就绪才不回落。
   prepareFence(ctx)
-  const catalog = createCatalog(ctx, note, sources)
+  const catalog = createCatalog(ctx, note, sources, typeof profiles.definitionsForPlan === 'function'
+    ? (agent) => profiles.definitionsForPlan(agent)
+    : undefined)
 
   /**
    * 信任栅栏:宿主 webServer 对直接 register 的路由不做任何认证,每个 handler 先过这层
@@ -378,6 +380,13 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
           : { section: exclusiveSection, takeover: appliedProfile !== null && personaIntervention(appliedProfile) },
       })
     }
+    const toolState = typeof profiles.toolStateMode === 'function' ? profiles.toolStateMode() : undefined
+    const blockedTools = new Set(toolState?.blocked ?? [])
+    const markReadonly = (tool: (typeof catalogValue.tools)[number]): (typeof catalogValue.tools)[number] => blockedTools.has(tool.name)
+      ? { ...tool, readonly: true, readonlyReason: toolState?.blockedReason ?? tool.readonlyReason }
+      : tool
+    const tools = catalogValue.tools.map(markReadonly)
+    const presets = catalogValue.presets.map((preset) => ({ ...preset, tools: preset.tools.map(markReadonly) }))
     return {
       ok: true,
       version: VERSION,
@@ -389,10 +398,11 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
       lastUsedByWorkspace: state.lastUsedByWorkspace,
       sessions: state.sessions,
       baseline: state.baseline,
-      presets: catalogValue.presets,
+      presets,
       defaultPreset: catalogValue.defaultPreset,
-      tools: catalogValue.tools,
+      tools,
       groups: catalogValue.groups,
+      toolState,
       sections: prompt.sections,
       contexts: prompt.contexts,
       channelsByProfile: prompt.channelsByProfile,
@@ -423,6 +433,9 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
 
   function previewFor(agent: AgentLike, profileId: string): Record<string, unknown> {
     const profile = profileId === 'none' ? null : profiles.profileById(profileId)
+    const sessionId = kit.sessionIdOf(agent)
+    const entry = sessionId ? profiles.applied.get(sessionId) : undefined
+    const blocked = new Set(entry?.unmodifiable ?? [])
     // 干跑要的是「本该有哪些工具」:必须读完整表,不能用已经按本插件 restrict 裁过的
     // visibleSchemas——那样 hidden 永远算成空、total 只剩当前可见的那几个(见 definitionsForPlan)。
     const universe = typeof profiles.definitionsForPlan === 'function'
@@ -440,7 +453,7 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
         total: schemas.length,
         hidden: [],
         deferred: [],
-        readonly: schemas.filter((schema) => isReservedTool(schema.name)).map((schema) => schema.name),
+        readonly: schemas.filter((schema) => isReservedTool(schema.name) || blocked.has(schema.name)).map((schema) => schema.name),
         visible: schemas.map((schema) => schema.name),
       }
     }
@@ -452,6 +465,11 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
       // 宿主保留名(PTC 程序入口):档位对它们没有作用面,干跑也不许报成隐藏/延迟
       // (planFor 同样跳过)。它确实一直可见,所以同时进 visible,另单列一份只读清单。
       if (isReservedTool(schema.name)) {
+        readonly.push(schema.name)
+        visible.push(schema.name)
+        continue
+      }
+      if (blocked.has(schema.name)) {
         readonly.push(schema.name)
         visible.push(schema.name)
         continue
@@ -517,17 +535,25 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
         const recorded = store.state.sessions[sessionId] ?? null
         const deferred = entry?.plan?.deferred ?? new Map()
         const hidden = new Set(entry?.plan?.hidden ?? [])
+        const unmodifiable = entry?.unmodifiable ?? new Set<string>()
+        const toolState = typeof profiles.toolStateMode === 'function' ? profiles.toolStateMode() : undefined
         const loaded = profiles.loadedNamesOf(agent)
         const schemas = kit.visibleSchemas(agent).filter((schema) => schema.name !== SEARCH_TOOL_NAME)
-        const tools = schemas.map((schema) => ({
-          name: schema.name,
-          group: groupOf(schema.name),
-          server: serverOf(schema.name),
-          // 保留名恒为 on:planFor 不会把它放进 hidden/deferred,面板据此渲染只读行。
-          state: isReservedTool(schema.name) ? ON : hidden.has(schema.name) ? OFF : deferred.has(schema.name) ? DEFER : ON,
-          readonly: isReservedTool(schema.name),
-          loaded: loaded.has(schema.name),
-        }))
+        const tools = schemas.map((schema) => {
+          const reserved = isReservedTool(schema.name)
+          const locked = !reserved && unmodifiable.has(schema.name)
+          return {
+            name: schema.name,
+            group: groupOf(schema.name),
+            server: serverOf(schema.name),
+            // 保留名恒为 on:planFor 不会把它放进 hidden/deferred,面板据此渲染只读行;
+            // 降级路径拦不住的工具同样不参与计划,实际保持开启并只读说明原因。
+            state: reserved || locked ? ON : hidden.has(schema.name) ? OFF : deferred.has(schema.name) ? DEFER : ON,
+            readonly: reserved || locked,
+            ...(locked ? { readonlyReason: toolState?.blockedReason ?? undefined } : {}),
+            loaded: loaded.has(schema.name),
+          }
+        })
         // 被 restrict 挡掉的名字不在宿主 getAll 的视图里:不补行的话弹层只能报「关闭 0」,
         // 用户看不出 Chat 这类档位到底关掉了什么(实测症状:「开启 31 · 关闭 0」)。
         // 名字与分组用 groupOf / serverOf 现算,不需要 schema;tool_search 不列(同上面那条过滤)。

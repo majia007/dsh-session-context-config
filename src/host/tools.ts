@@ -112,8 +112,8 @@ export function hiddenCompanionSection(
   // 裸 server 名:段名本身就是一个 MCP server 名(内置连接器这么注册)。
   if (context?.serverNames?.has(sectionName) === true) return effectiveServerState(profile, sectionName) === OFF
   const members = COMPANION_SECTION_MEMBERS[sectionName]
-  if (members) return hiddenByMembers(profile, members, context?.toolNames)
-  return hiddenToolGuide(profile, sectionName)
+  if (members) return hiddenByMembers(profile, members, context?.toolNames, context?.blocked)
+  return hiddenToolGuide(profile, sectionName, context?.blocked)
 }
 
 /** 判定配套段时可能需要的真实工具面(前缀成员与裸 server 名都要)。 */
@@ -122,6 +122,8 @@ export interface CompanionContext {
   toolNames?: Iterable<string>
   /** 宿主已配置/已注册的 MCP server 名(拿不到宿主名单时退回由工具名反查);裸 server 名段按它识别。 */
   serverNames?: ReadonlySet<string>
+  /** 降级路径下实际拦不住、仍保持注入的工具名:判定配套段时按开启处理,与面板只读行同口径。 */
+  blocked?: ReadonlySet<string>
 }
 
 /**
@@ -136,14 +138,15 @@ function hiddenByMembers(
   profile: ContextProfile,
   members: readonly string[],
   toolNames: Iterable<string> | undefined,
+  blocked?: ReadonlySet<string>,
 ): boolean {
   const names = toolNames === undefined ? undefined : [...toolNames]
   return members.every((member) => {
-    if (!member.endsWith('*')) return effectiveState(profile, member) === OFF
+    if (!member.endsWith('*')) return blocked?.has(member) === true ? false : effectiveState(profile, member) === OFF
     if (names === undefined) return false
     const prefix = member.slice(0, -1)
     const matched = names.filter((name) => name.startsWith(prefix))
-    return matched.every((name) => effectiveState(profile, name) === OFF)
+    return matched.every((name) => blocked?.has(name) !== true && effectiveState(profile, name) === OFF)
   })
 }
 
@@ -154,7 +157,7 @@ function hiddenByMembers(
  * 仍会返回正文;这里按「段所属组隐藏」或「单个工具隐藏」两种终态自动裁掉,
  * 不依赖段文本自己是否为空。`jobs`/`goal`/`schedule` 等复合段走别名组。
  */
-export function hiddenToolGuide(profile: ContextProfile | null | undefined, sectionName: string): boolean {
+export function hiddenToolGuide(profile: ContextProfile | null | undefined, sectionName: string, blocked?: ReadonlySet<string>): boolean {
   if (!profile || !sectionName.startsWith('tool:')) return false
   const toolName = sectionName.slice(5)
   const alias = TOOL_GUIDE_GROUPS[toolName]
@@ -164,11 +167,11 @@ export function hiddenToolGuide(profile: ContextProfile | null | undefined, sect
   // 出现「工具有了、引导段没了」的不一致。
   if (alias) {
     const members = TOOL_GUIDE_MEMBERS[toolName]
-    if (members) return members.every((name) => effectiveState(profile, name) === OFF)
+    if (members) return members.every((name) => blocked?.has(name) !== true && effectiveState(profile, name) === OFF)
     return (profile.groups?.[alias] ?? ON) === OFF
   }
   // 同理:普通段也统一交给 effectiveState 判定(组 OFF 在其中返回 OFF),不要再先看组。
-  return effectiveState(profile, toolName) === OFF
+  return blocked?.has(toolName) !== true && effectiveState(profile, toolName) === OFF
 }
 
 /**
@@ -267,6 +270,28 @@ export function placehold(schema: ToolDefinitionLike, summary: string): { name: 
     description: `${DEFERRED_DESCRIPTION_PREFIX}${summary}${DEFERRED_DESCRIPTION_SUFFIX}`,
     parameters: skeleton(schema.parameters ?? { type: 'object', properties: {} }),
   }
+}
+
+/**
+ * 把一份工具定义复制成占位形态,保留原对象的原型、属性描述符与全部回调(execute/output/host/resolveHost 等)。
+ *
+ * 不能用普通对象展开:宿主里经执行主机或其它包装层派生的定义可能带 getter 或原型方法,
+ * 展开会把它们变成普通值甚至丢掉;而对象身份由调用方按原定义缓存,这里只负责复制。
+ */
+export function withPlaceholder<T extends ToolDefinitionLike>(definition: T, summary: string): T {
+  const shape: { name: string; description: string; parameters: unknown } = placehold(definition, summary)
+  const source = definition as unknown as Record<string, unknown>
+  if (typeof source !== 'object' || source === null) return { ...(source as object), ...shape } as unknown as T
+  const descriptors = Object.getOwnPropertyDescriptors(source as object) as Record<PropertyKey, PropertyDescriptor>
+  const values: Record<'name' | 'description' | 'parameters', unknown> = {
+    name: shape.name,
+    description: shape.description,
+    parameters: shape.parameters,
+  }
+  for (const key of ['name', 'description', 'parameters'] as const) {
+    descriptors[key] = { value: values[key], enumerable: true, configurable: true, writable: true }
+  }
+  return Object.create(Object.getPrototypeOf(source as object) as object | null, descriptors) as T
 }
 
 /** 这份定义是不是本插件自己注册的延迟占位(不能再拿它当完整定义算一次成本)。 */
