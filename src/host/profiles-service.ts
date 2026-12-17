@@ -1,7 +1,7 @@
 /**
  * 对外档位服务 `sessionContextProfiles`(协议 v1)。
  *
- * 消费方(如 dsh-workspace-mods 的 subagent_create)不写进静态 inject,按需 `ctx.get` 接入:
+ * 消费方(如 dsh-workspace-mods 的 session_spawn)不写进静态 inject,按需 `ctx.get` 接入:
  * 列档位、显式指派/释放子代理档位、查询指派与当前生效档位。根会话仍由本插件自己的面板
  * 与 `sessions` 记录决定;`assignments` 只表达「显式指派的子代理按哪个档位运行」。
  *

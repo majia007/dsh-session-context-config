@@ -303,7 +303,7 @@ server = 关闭       → 关闭
 
 ## 子代理的显式指派（Host 服务 `sessionContextProfiles`）
 
-默认子代理不套用档位。其它插件（如「工作台配置」的 `subagent_create`）可以通过本插件对外提供的 Host 服务 **`sessionContextProfiles`** 把某个子代理显式指派到档位；被指派的子代理按该档位运行，未指派子代理与根会话的既有行为不变。本插件的配置面板不提供给子代理切档位：`POST /session-context-config/api/session` 遇到 live 的子代理会话会直接返回 400 `{ ok: false, error: '子代理会话的档位由显式指派决定，不能直接切换' }`，不写会话记录与工作区默认档位；没有 live Agent 的会话保持旧行为，GET 不变。
+默认子代理不套用档位。其它插件（如「工作台配置」的 `session_spawn`）可以通过本插件对外提供的 Host 服务 **`sessionContextProfiles`** 把某个子代理显式指派到档位；被指派的子代理按该档位运行，未指派子代理与根会话的既有行为不变。本插件的配置面板不提供给子代理切档位：`POST /session-context-config/api/session` 遇到 live 的子代理会话会直接返回 400 `{ ok: false, error: '子代理会话的档位由显式指派决定，不能直接切换' }`，不写会话记录与工作区默认档位；没有 live Agent 的会话保持旧行为，GET 不变。
 
 服务由 `ctx.provide('sessionContextProfiles', api)` 注册，协议 v1（消费方按可选服务接入、校验 `protocolVersion === 1` 与方法类型，服务缺失时自行降级）：
 

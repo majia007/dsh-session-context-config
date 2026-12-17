@@ -471,7 +471,7 @@ export function apply(ctx: HostContext): void {
   }
 
   /**
-   * 对外档位服务(协议 v1):消费方(如 dsh-workspace-mods 的 subagent_create)按需 `ctx.get` 接入。
+   * 对外档位服务(协议 v1):消费方(如 dsh-workspace-mods 的 session_spawn)按需 `ctx.get` 接入。
    * 通道过滤器的注册/撤销复用上面同一个闭包,不复制第二份逻辑(见 host/profiles-service.ts)。
    */
   const profilesService = createProfilesService({
