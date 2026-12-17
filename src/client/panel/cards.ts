@@ -569,7 +569,7 @@ export function SystemMessageCard({ profile, patch, patchBaseline, sections, too
     {
       role: 'developer',
       title: '系统提示词',
-      note: '以下各段按实际拼装顺序拼成同一条消息，每段可单独开关；悬停各行可查看当前注入的完整文本。段开关只作用于根会话，附加规则按档位生效，子代理跟随所属根会话的档位。',
+      note: '以下各段按实际拼装顺序拼成同一条消息，每段可单独开关；悬停各行可查看当前注入的完整文本。段开关与附加规则按档位生效：根会话用自己档位，显式指派的子代理用指派档位，未指派子代理的附加规则跟随所属根会话的档位。',
     },
     // 没有配套段时开关没有意义,不占一行。
     autoCount === 0
@@ -586,7 +586,7 @@ export function SystemMessageCard({ profile, patch, patchBaseline, sections, too
     ...sectionRows,
     h(SectionHeading, {
       title: '额外注入',
-      desc: '以下各项由 dsh-session-context-config 额外加入，不属于 DSH 自带提示词；只对当前档位的根会话生效，子代理跟随所属根会话的档位。悬停各行可查看注入的完整文本。',
+      desc: '以下各项由 dsh-session-context-config 额外加入，不属于 DSH 自带提示词；根会话按当前档位生效，显式指派的子代理按指派档位生效，未指派子代理跟随所属根会话的档位。悬停各行可查看注入的完整文本。',
     }),
     ...baselineRows(profile, patchBaseline),
   )
@@ -882,7 +882,7 @@ export function DefaultBehaviorCard({ profile, patch, askUser }: { profile: Prof
     ConfigCard,
     {
       title: 'DSH 默认行为',
-      note: '这里的开关改写 DSH 默认的发送行为：开启 = 由本插件介入，关闭 = 保持宿主原样。只对当前档位的根会话生效，切换档位时重新计算。',
+      note: '这里的开关改写 DSH 默认的发送行为：开启 = 由本插件介入，关闭 = 保持宿主原样。根会话按当前档位生效，显式指派的子代理按指派档位生效（输出截断自动续轮仍是根专属）；切换档位时重新计算。',
     },
     h(SwitchRow, {
       checked: injectedFirst,
@@ -922,7 +922,7 @@ export function DefaultBehaviorCard({ profile, patch, askUser }: { profile: Prof
       title: '已读工作区指令去重',
       meta: dedupeRead ? '跳过已读' : '宿主默认',
       desc: '模型用 read 整份读过某个 AGENTS.md 后，宿主在后续文件触碰时仍会把同一份正文再注入一次。开启后，与已读内容一致的「Additional instructions from」不再注入；文件改动后的更新与删除通知仍保留。',
-      tooltip: '判定依据是本会话里 read 从第 1 行开始读（未显式只读一段）且可见内容一致：被单行上限截断的长行按同一上限重渲染后比对，被大小上限截断时只比已读前段（read 输出自带续读提示）。只作用于根会话，记录不落盘，重启或恢复会话后需要重新读过才生效。',
+      tooltip: '判定依据是本会话里 read 从第 1 行开始读（未显式只读一段）且可见内容一致：被单行上限截断的长行按同一上限重渲染后比对，被大小上限截断时只比已读前段（read 输出自带续读提示）。根会话与有有效显式指派的子代理各自记录本会话的 read（未指派子代理不记录），记录不落盘，重启或恢复会话后需要重新读过才生效。',
     }),
     h(
       'div',
@@ -1012,7 +1012,7 @@ export function DefaultBehaviorCard({ profile, patch, askUser }: { profile: Prof
       title: '输出截断后自动续轮',
       meta: autoContinue ? '自动续轮' : '宿主原样',
       desc: '模型回答因达到输出 token 上限被截断时，自动续一轮让模型接着输出，不必手动发「继续」。连续 3 次都因超长退出就停下；中间任何一次正常结束都会重置计数。',
-      tooltip: '续轮以本插件自己的来源发送，不冒充人类输入。计数只在本进程内、按会话保存，重启或恢复会话后重新计；只作用于当前档位的根会话，子代理不套用。',
+      tooltip: '续轮以本插件自己的来源发送，不冒充人类输入。计数只在本进程内、按会话保存，重启或恢复会话后重新计；只作用于当前档位的根会话，子代理（含显式指派的子代理）不自动续轮。',
     }),
   )
 }

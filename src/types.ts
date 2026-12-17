@@ -95,6 +95,8 @@ export interface HostContext {
   on(event: string, listener: (...args: never[]) => unknown, options?: { prepend?: boolean; global?: boolean }): unknown
   inject(names: string[], callback: (scoped: HostContext) => void): void
   effect(fn: () => () => void, label?: string): void
+  /** 向宿主注册对外服务(Cordis Context.provide);老宿主/测试桩可能没有,调用方按存在性判形。 */
+  provide?(name: string, value: unknown): void
   tools: {
     register(definition: unknown): () => void
     /** 0.3.0 的执行宿主视图安装面;老宿主可能没有,按存在性判形。 */

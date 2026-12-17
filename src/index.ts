@@ -9,7 +9,8 @@
  *   parameters 只剥说明文本、保留每个参数的类型;完整定义由 `tool_search` 以工具结果的形式追加进历史。
  *   tools 数组在整个会话里保持不变,因此前缀缓存不会被加载动作打断。
  *
- * 只作用于根会话;已开始的会话只有在用户确认切换档位时才会重算。
+ * 根会话按会话记录/工作区默认套用;显式指派的子代理(见 host/profiles-service.ts)例外,
+ * 按指派档位套用。已开始的根会话只有在用户确认切换档位时才会重算。
  *
  * 结构:基线层(baseline)、常量/状态/解析(host/constants|state|tools)、
  * 状态存取(state-store)、会话工具(sessions)、档位应用(profiles)、环境事实
@@ -28,11 +29,12 @@ import { createReadInstructionTracker, pruneInstructionMessages } from './host/i
 import { AUTO_CONTINUE_SOURCE, AUTO_CONTINUE_TEXT, createMaxTokensContinuation } from './host/max-tokens-continue.ts'
 import { mcpServerNames } from './host/mcp-servers.ts'
 import { createProfileRuntime } from './host/profiles.ts'
+import { createProfilesService } from './host/profiles-service.ts'
 import { ROUTES, createRoutes } from './host/routes.ts'
 import { createSessionKit } from './host/sessions.ts'
 import { createSourceIndex } from './host/sources.ts'
 import { createSectionSources } from './host/section-sources.ts'
-import { lastUsedFor, messageOf, recordSession } from './host/state.ts'
+import { effectiveAssignmentOf, lastUsedFor, messageOf, recordedProfileIdOf, recordSession, validProfileIdOf } from './host/state.ts'
 import { createStateStore } from './host/state-store.ts'
 import { createTranslationRuntime } from './host/translations.ts'
 import { effectiveState, hiddenCompanionSection, serverOf } from './host/tools.ts'
@@ -71,7 +73,12 @@ export function apply(ctx: HostContext): void {
   const store = createStateStore(note)
   const kit = createSessionKit(ctx, note)
   // 已读工作区指令去重:记录模型整份读过的文件与可见内容指纹(见 host/instructions.ts)。
-  const readInstructions = createReadInstructionTracker(kit, note)
+  // 记账范围是根会话与有有效显式指派的子代理;未指派子代理不记不剪(有效指派走共享解析)。
+  const readInstructions = createReadInstructionTracker(
+    kit,
+    note,
+    (agent) => kit.isRootAgent(agent) || effectiveAssignmentOf(store.state, kit.sessionIdOf(agent)) !== null,
+  )
   // 输出截断后自动续轮:按会话记连续超长次数(档位开关 autoContinueOnMaxTokens)。
   const autoContinue = createMaxTokensContinuation()
   const profiles = createProfileRuntime(ctx, store, kit, note)
@@ -142,7 +149,15 @@ export function apply(ctx: HostContext): void {
       environment.applyEnvironment(agent)
       // 子代理也要注册:七段按所属根会话的档位取值,没有 scoped 段就落到全局兜底。
       baseline.apply(agent)
-      if (!kit.isRootAgent(agent)) return
+      if (!kit.isRootAgent(agent)) {
+        // 未指派子代理维持原状:不套档位、不写 sessions 记录(工作区默认档位与 fork 认亲只属根路径)。
+        // 显式指派的子代理按指派档位套用一次;同 id resume 时由这里重新套用(dispose 保留持久指派)。
+        const assignedId = assignedProfileIdOf(kit.sessionIdOf(agent))
+        if (!assignedId) return
+        ensureChannelFilter(agent)
+        await profiles.applyTo(agent, assignedId)
+        return
+      }
       ensureChannelFilter(agent)
       const sessionId = kit.sessionIdOf(agent)
       if (!sessionId) return
@@ -181,6 +196,8 @@ export function apply(ctx: HostContext): void {
   ctx.on('agent/disposed', (...args: never[]) => {
     const payload = args[0] as { agent?: AgentLike } | undefined
     const agent = payload?.agent as AgentLike
+    // 只释放运行时套用与通道过滤器;持久指派(assignments)保留,同 id resume 时 agent/created
+    // 会重新套用。持久指派只由服务的 release() 或 LRU 淘汰清除。
     releaseChannelFilter(agent)
     baseline.release(agent)
     environment.releaseEnvironment(agent)
@@ -219,13 +236,25 @@ export function apply(ctx: HostContext): void {
 
   /* 通道拦截 */
 
+  /**
+   * 该 agent 当前归属的档位(通道过滤、注入去重与装配共用):applied 的有效值优先,
+   * 坏值(空/已删档位)跳过;根会话回落 `sessions` 记录,显式指派子代理回落有效指派。
+   * 未指派子代理两侧都没有,返回 null(维持原状)。
+   */
   function profileOf(agent: AgentLike) {
     const sessionId = kit.sessionIdOf(agent)
     if (!sessionId) return null
-    const entry = profiles.applied.get(sessionId)
-    const profileId = entry?.profileId ?? store.state.sessions[sessionId]
-    if (!profileId || profileId === 'none') return null
+    const appliedId = validProfileIdOf(store.state.profiles, profiles.applied.get(sessionId)?.profileId)
+    const profileId = appliedId ?? (kit.isRootAgent(agent)
+      ? recordedProfileIdOf(store.state, sessionId)
+      : effectiveAssignmentOf(store.state, sessionId))
+    if (!profileId) return null
     return profiles.profileById(profileId)
+  }
+
+  /** 该会话的有效显式指派(共享解析:去空白、键安全、档位仍存在);子代理只在有它时套用档位。 */
+  function assignedProfileIdOf(sessionId: string | null): string | null {
+    return effectiveAssignmentOf(store.state, sessionId)
   }
 
   /**
@@ -234,7 +263,7 @@ export function apply(ctx: HostContext): void {
    * 落点是 session/event 的 turn/end:轮次提交后才回调、fire-and-forget,此时同步
    * followup 排进下一轮,不会被本轮收尾吞掉。事件不带 agent/sessionId,按 session.id
    * 从 agents registry 找 agent(与 goal-round-driver / claude-code-mods 同款),并校验
-   * agent 仍绑定该 session。只作用于套了本档位的根会话,子代理不套用。
+   * agent 仍绑定该 session。只作用于套了本档位的根会话,子代理(含显式指派的子代理)不续轮。
    * 连续次数与清零交给纯模块 host/max-tokens-continue.ts:连续 3 次超长就停。
    * 已有排队的下一轮输入(用户或别的插件先发的消息)时不追加:那一轮会接着跑。
    */
@@ -308,8 +337,9 @@ export function apply(ctx: HostContext): void {
     const next = args[1] as () => Promise<{ kind?: unknown; messages: Array<{ role?: unknown; source?: { kind?: unknown }; content?: unknown }> }>
     const decision = await next()
     if (decision.kind === 'reject' || payload.signal?.aborted || !payload.agent) return decision
-    // 通道过滤、自动发现与新类型决策都只作用于根会话(档位不套用子代理)。
-    if (!kit.isRootAgent(payload.agent)) return decision
+    // 通道过滤、自动发现与新类型决策作用于根会话,以及有有效显式指派的子代理(档位随指派套用);
+    // 未指派子代理维持原状,一条都不碰。
+    if (!kit.isRootAgent(payload.agent) && assignedProfileIdOf(kit.sessionIdOf(payload.agent)) === null) return decision
     // 过滤前先记账:被关掉的通道也要能在面板清单里看到内容,否则用户不知道自己
     // 挡掉了什么。
     if (Array.isArray(decision.messages)) {
@@ -440,6 +470,24 @@ export function apply(ctx: HostContext): void {
     }
   }
 
+  /**
+   * 对外档位服务(协议 v1):消费方(如 dsh-workspace-mods 的 subagent_create)按需 `ctx.get` 接入。
+   * 通道过滤器的注册/撤销复用上面同一个闭包,不复制第二份逻辑(见 host/profiles-service.ts)。
+   */
+  const profilesService = createProfilesService({
+    store,
+    profiles,
+    kit,
+    ensureChannelFilter,
+    releaseChannelFilter,
+  })
+  if (typeof ctx.provide === 'function') {
+    ctx.provide('sessionContextProfiles', profilesService)
+  } else {
+    // 老宿主/测试桩没有 provide 时只留诊断:服务缺失由消费方按可选服务降级。
+    note('sessionContextProfiles', new Error('宿主 ctx 没有 provide,档位服务未注册'))
+  }
+
   // 兜底:拿不到 agent.ctx.on 的宿主仍靠全局过滤器(代价是对预设里 prepend 的
   // time-context 无效,见 ensureChannelFilter)。
   ctx.on('agent/pre-step', channelFilter, { prepend: true })
@@ -483,7 +531,7 @@ export function apply(ctx: HostContext): void {
     }
   }) as unknown as (...args: never[]) => unknown
 
-  // 全局注册 + 进入时按档位判定:子代理没有档位(profileOf 返回 null),自然不介入。
+  // 全局注册 + 进入时按档位判定:未指派子代理没有档位(profileOf 返回 null),自然不介入;显式指派的子代理按自己档位生效。
   // global:true 与 assemble 过滤器同一套理由——post-execute 按 exec.agent 作用域派发。
   ctx.on('tools/post-execute', skillResultDedupe, { global: true })
 
@@ -592,7 +640,15 @@ export function apply(ctx: HostContext): void {
     try {
       environment.applyEnvironment(agent)
       baseline.apply(agent)
-      if (!kit.isRootAgent(agent)) continue
+      if (!kit.isRootAgent(agent)) {
+        // 显式指派的子代理同样要补挂:重载会带走旧的 applyTo 套用。
+        const assignedId = assignedProfileIdOf(kit.sessionIdOf(agent))
+        if (assignedId) {
+          ensureChannelFilter(agent)
+          void profiles.applyTo(agent, assignedId).catch((error) => note('reapply', error))
+        }
+        continue
+      }
       ensureChannelFilter(agent)
       const sessionId = kit.sessionIdOf(agent)
       const recorded = sessionId ? store.state.sessions[sessionId] : undefined

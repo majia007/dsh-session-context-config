@@ -360,7 +360,7 @@ check('角色标签跟在标题后面且内容为 role: developer', systemTitleR
 check('卡片不再有 meta 与 footer', panel.querySelector('.cp-msgMeta') === null && panel.querySelector('.cp-msgFoot') === null)
 const systemNote = systemCard?.querySelector('.cp-msgNote')?.textContent ?? ''
 check('提示不再出现段计数与条件段说明', !systemNote.includes('当前会话装配到') && !systemNote.includes('条件段'))
-check('footer 的全局/档位说明已并入提示', systemNote.includes('只作用于根会话') && systemNote.includes('附加规则'))
+check('footer 的全局/档位说明已并入提示', systemNote.includes('根会话用自己档位') && systemNote.includes('显式指派的子代理用指派档位') && systemNote.includes('附加规则'))
 check('system 卡提示悬停可看注入全文', systemNote.includes('悬停各行可查看当前注入的完整文本'))
 
 console.log('\n[panel] 卡片折叠')

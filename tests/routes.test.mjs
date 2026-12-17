@@ -23,20 +23,21 @@ const MESSAGES = [
   { role: 'assistant', source: { kind: 'model' }, content: [{ type: 'text', text: '模型回复' }] },
 ]
 
-function harness({ extraSchemas = [], exclusive = null, appliedPlan = null, sessionProfile = 'full', definitionsForPlan = null, originalsFor = null } = {}) {
+function harness({ extraSchemas = [], extraAgents = [], exclusive = null, appliedPlan = null, sessionProfile = 'full', definitionsForPlan = null, originalsFor = null } = {}) {
   const agent = {
     id: 's1',
     sessionId: 's1',
     session: { id: 's1', header: { cwd: 'D:/work/a' }, deriveMessages: () => MESSAGES },
     ctx: null,
   }
+  const allAgents = [agent, ...extraAgents]
   const state = defaultState()
   state.profiles = state.profiles.map((profile) => ({ ...profile }))
   state.sessions = { s1: sessionProfile }
   const ctx = {
     agents: {
-      list: () => [agent],
-      roots: () => [agent],
+      list: () => allAgents,
+      roots: () => allAgents,
       turnBoundaryOf: () => ({ lastTurn: 1 }),
     },
     tools: { register: () => () => {}, schemas: () => [], definitions: () => [], view: () => ({ restrictableNames: [] }) },
@@ -79,9 +80,9 @@ function harness({ extraSchemas = [], exclusive = null, appliedPlan = null, sess
     get: () => undefined,
   }
   const kit = {
-    isRootAgent: () => true,
+    isRootAgent: (value) => (value?.session?.header?.origin ?? null) !== 'subagent',
     sessionOf: (value) => value?.session ?? null,
-    sessionIdOf: () => 's1',
+    sessionIdOf: (value) => value?.sessionId ?? value?.session?.id ?? 's1',
     cwdOf: (value) => value?.session?.header?.cwd ?? null,
     isBlank: () => false,
     visibleSchemas: () => [
@@ -101,13 +102,16 @@ function harness({ extraSchemas = [], exclusive = null, appliedPlan = null, sess
       ...extraSchemas,
     ],
     definitionsOf: () => [],
-    agentFor: () => agent,
+    agentFor: (id) => allAgents.find((candidate) => (candidate.sessionId ?? null) === id) ?? null,
   }
+  const applyCalls = []
   const profiles = {
     applied: new Map([['s1', { profileId: sessionProfile, ...appliedPlan === null ? {} : { plan: appliedPlan } }]]),
     loadedNamesOf: () => new Set(),
     profileById: (id) => state.profiles.find((profile) => profile.id === id) ?? null,
-    applyTo: async () => {},
+    applyTo: async (target, profileId) => {
+      applyCalls.push({ target, profileId })
+    },
     // 独占提示词的探测缓存(可选):不给时走「旧运行时/没探测过」的降级路径。
     ...exclusive === null
       ? {}
@@ -131,7 +135,7 @@ function harness({ extraSchemas = [], exclusive = null, appliedPlan = null, sess
     note: (source, error) => diagnostics.push({ source, error: String(error) }),
     diagnostics,
   })
-  return { routes, diagnostics, agent, state, profiles }
+  return { routes, diagnostics, agent, state, profiles, applyCalls }
 }
 
 /** 直接调 /api/session 的 GET:假 request/response,走回环 Host 的信任栅栏。 */
@@ -152,6 +156,33 @@ async function sessionStatus(routes, id) {
     },
   }
   await routes.handleSession(request, response)
+  return { status: response.status, body: JSON.parse(response.body) }
+}
+
+/** 直接调 /api/session 的 POST:假 request/response,走回环 Host 的信任栅栏。 */
+async function sessionSwitch(routes, payload) {
+  const request = {
+    method: 'POST',
+    url: 'http://127.0.0.1:29697/session-context-config/api/session',
+    headers: { host: '127.0.0.1:29697', 'content-type': 'application/json' },
+    handlers: new Map(),
+    on(event, listener) {
+      const list = this.handlers.get(event) ?? []
+      list.push(listener)
+      this.handlers.set(event, list)
+    },
+  }
+  const response = {
+    status: 0,
+    body: '',
+    writeHead(status) { this.status = status },
+    end(body) { this.body = String(body ?? '') },
+  }
+  const pending = routes.handleSession(request, response)
+  const body = Buffer.from(JSON.stringify(payload))
+  for (const listener of request.handlers.get('data') ?? []) listener(body)
+  for (const listener of request.handlers.get('end') ?? []) listener()
+  await pending
   return { status: response.status, body: JSON.parse(response.body) }
 }
 
@@ -477,4 +508,39 @@ test('snapshot:独占系统提示词的会话单独标记,已接管与未接管�
   assert.deepEqual(taken.exclusive, { section: 'deployment:persona-prefix', takeover: true })
   // 普通预设:没有独占段,不报(旧 Host 没有该字段时面板同样按「没有」处理)。
   assert.equal((await harness().routes.snapshot()).live[0].exclusive, null)
+})
+
+test('session 切换:live 非根子代理会话拒绝直接切换,不写 sessions/lastUsed;冷会话保持旧行为', async () => {
+  const sub = {
+    id: 'sub-1',
+    sessionId: 'sub-1',
+    session: { id: 'sub-1', header: { origin: 'subagent', parentSession: 's1' }, deriveMessages: () => [] },
+    ctx: null,
+  }
+  const { routes, state, applyCalls } = harness({ extraAgents: [sub] })
+  const rejected = await sessionSwitch(routes, { sessionId: 'sub-1', profileId: 'lean' })
+  assert.equal(rejected.status, 400)
+  assert.deepEqual(rejected.body, { ok: false, error: '子代理会话的档位由显式指派决定，不能直接切换' })
+  assert.equal('sub-1' in state.sessions, false, '拒绝时不得写 sessions 记录')
+  assert.equal(state.lastUsedId, 'none', '拒绝时不得写 lastUsedId')
+  assert.deepEqual(state.lastUsedByWorkspace, {})
+  assert.equal(applyCalls.length, 0, '拒绝时不得调用 applyTo')
+
+  // 没有 live Agent 的会话(例如已结束的子代理会话)保持旧行为:允许切换并记录。
+  const cold = await sessionSwitch(routes, { sessionId: 'cold-1', profileId: 'lean' })
+  assert.equal(cold.status, 200)
+  assert.equal(state.sessions['cold-1'], 'lean')
+  assert.equal(state.lastUsedId, 'lean')
+})
+
+test('snapshot:live 列表仍只列根会话,显式指派的子代理不进根面板', async () => {
+  const sub = {
+    id: 'sub-1',
+    sessionId: 'sub-1',
+    session: { id: 'sub-1', header: { origin: 'subagent', parentSession: 's1' }, deriveMessages: () => [] },
+    ctx: null,
+  }
+  const { routes } = harness({ extraAgents: [sub] })
+  const snapshot = await routes.snapshot()
+  assert.deepEqual(snapshot.live.map((entry) => entry.sessionId), ['s1'])
 })

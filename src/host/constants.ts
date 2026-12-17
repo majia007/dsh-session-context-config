@@ -6,7 +6,8 @@
  */
 import { BASELINE_DEFAULTS, type BaselineFlags } from '../baseline.ts'
 
-export const VERSION = 4
+/** 状态文件版本:v5 新增显式指派表 `assignments`(见 host/state.ts)。 */
+export const VERSION = 5
 
 export const ON = 'on'
 export const DEFER = 'defer'
@@ -67,7 +68,7 @@ export interface ContextProfile {
    * 面板里是该段开关下面的子开关,与段开关同属档位;段被关掉时它一并失效。
    */
   windowsPathNote: boolean
-  /** 本档位的附加规则(六段);子代理跟随所属根会话的档位。 */
+  /** 本档位的附加规则(六段);未指派子代理跟随所属根会话的档位,显式指派时用自己档位的。 */
   baseline: BaselineFlags
   channels: Record<string, string>
   /** 是否注入用户 `/技能名` 手势触发的重复技能正文:默认 true(与宿主行为一致);false 时同一份正文已在可见历史里就不再追加。 */
@@ -163,6 +164,12 @@ export const GROUPS: ReadonlyArray<{ id: string; title: string; test: (name: str
  * 重开时回落 lastUsedId。
  */
 export const SESSIONS_LIMIT = 500
+
+/**
+ * 显式指派表(`assignments`)的 LRU 上限:与 sessions 同一套「最近写入在尾、超限淘汰最旧」口径。
+ * 被淘汰等价于 release——该会话不再有持久指派,服务会同时撤销其 live 子代理的运行时套用。
+ */
+export const ASSIGNMENTS_LIMIT = SESSIONS_LIMIT
 
 /** 通道拦截:把这两类“档位模型之外”的注入消息从发给模型的请求里滤掉。 */
 export const CHANNELS = [

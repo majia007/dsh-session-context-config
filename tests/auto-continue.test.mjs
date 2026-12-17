@@ -16,10 +16,10 @@ import { AUTO_CONTINUE_SOURCE, AUTO_CONTINUE_TEXT } from '../src/host/max-tokens
 import { createInjectedMessages } from '../src/host/injected.ts'
 
 /** 写档位状态(开关值由参数定)并跑 apply,返回触发事件的助手。 */
-function setup({ autoContinue, origin } = {}) {
+function setup({ autoContinue, origin, assignments } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'scc-autocontinue-'))
   writeFileSync(join(home, 'session-context-config.json'), JSON.stringify({
-    version: 4,
+    version: 5,
     lastUsedId: 'demo',
     profiles: [{
       id: 'demo', name: 'Demo', description: '',
@@ -29,6 +29,7 @@ function setup({ autoContinue, origin } = {}) {
       autoContinueOnMaxTokens: autoContinue,
     }],
     sessions: { s1: 'demo' },
+    assignments: assignments ?? {},
     baseline: { contract: false, cardReceipt: false, untrustedFiles: false },
   }))
   const previousHome = process.env.DSH_HOME
@@ -131,6 +132,16 @@ test('开关关闭:超长不续轮', () => {
 
 test('子代理会话不续轮', () => {
   const t = setup({ autoContinue: true, origin: 'subagent' })
+  try {
+    t.emit('max-tokens')
+    assert.equal(t.followups.length, 0)
+  } finally {
+    t.cleanup()
+  }
+})
+
+test('显式指派的子代理也不自动续轮:自动续轮仍是根专属逻辑', () => {
+  const t = setup({ autoContinue: true, origin: 'subagent', assignments: { s1: 'demo' } })
   try {
     t.emit('max-tokens')
     assert.equal(t.followups.length, 0)

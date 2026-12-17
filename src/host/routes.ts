@@ -582,11 +582,16 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
       const sessionId = String(parsed.sessionId ?? '')
       const profileId = parsed.profileId === 'none' ? 'none' : String(parsed.profileId ?? '')
       if (!sessionId) return sendJson(response, 400, { ok: false, error: 'sessionId required' })
+      const agent = kit.agentFor(sessionId)
+      // 子代理的档位由显式指派决定:live 非根会话禁止从面板直切,避免写 sessions/
+      // recordLastUsed 污染根路径的默认档位,也避免绕过指派覆盖运行时。
+      if (agent && kit.isRootAgent(agent) === false) {
+        return sendJson(response, 400, { ok: false, error: '子代理会话的档位由显式指派决定，不能直接切换' })
+      }
       if (profileId !== 'none' && !profiles.profileById(profileId)) {
         return sendJson(response, 400, { ok: false, error: 'unknown profile' })
       }
       recordSession(store.state, sessionId, profileId)
-      const agent = kit.agentFor(sessionId)
       // 记住「该会话所在工作区最近选择的档位」:新会话按工作区取默认档位,
       // 一个工作区的选择不再影响其它工作区。拿不到 cwd 时只更新全局兜底。
       recordLastUsed(store.state, kit.cwdOf(agent), profileId)

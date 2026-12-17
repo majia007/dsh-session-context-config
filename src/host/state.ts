@@ -8,6 +8,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { normalizeBaseline, type BaselineFlags } from '../baseline.ts'
 import {
+  ASSIGNMENTS_LIMIT,
   DEFAULT_PROFILES,
   DEFER,
   ENVIRONMENT_CONTEXT,
@@ -32,6 +33,11 @@ export interface PluginState {
   lastUsedByWorkspace: Record<string, string>
   profiles: ContextProfile[]
   sessions: Record<string, string>
+  /**
+   * 显式指派表:sessionId -> profileId,只表达「显式指派的子代理按哪个档位运行」。
+   * 不存 `none`;根会话与未指派子代理不读它。LRU 有界(ASSIGNMENTS_LIMIT),最近写入在尾。
+   */
+  assignments: Record<string, string>
   baseline: BaselineFlags
 }
 
@@ -52,6 +58,68 @@ export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/** 会话键长度上限:assign 校验与状态读入共用,防止超长键撑大状态文件与诊断文本。 */
+export const SESSION_ID_LIMIT = 256
+
+/** 会话键归一化:去首尾空白;空键、超长键与原型污染键返回 null。 */
+export function normalizeSessionId(sessionId: unknown): string | null {
+  if (typeof sessionId !== 'string') return null
+  const key = sessionId.trim()
+  if (!key || key.length > SESSION_ID_LIMIT || key === '__proto__') return null
+  return key
+}
+
+/**
+ * 把候选档位 id 收敛成 profiles 里真实存在的有效档位:去空白后非空、非 none 且存在。
+ * 坏 applied(空串/已删档位)返回 null,调用方才能继续试下一个候选而不被坏值截断。
+ */
+export function validProfileIdOf(profiles: readonly ContextProfile[], id: unknown): string | null {
+  if (typeof id !== 'string') return null
+  const candidate = id.trim()
+  if (!candidate || candidate === 'none') return null
+  return profiles.some((profile) => profile.id === candidate) ? candidate : null
+}
+
+/** 该会话当前有效的显式指派:键安全(只认自有键)、去空白且档位存在;没有或坏值返回 null。 */
+export function effectiveAssignmentOf(
+  state: Pick<PluginState, 'profiles' | 'assignments'>,
+  sessionId: string | null | undefined,
+): string | null {
+  const key = normalizeSessionId(sessionId)
+  if (!key) return null
+  const assignments = state.assignments
+  if (!assignments || typeof assignments !== 'object' || !Object.hasOwn(assignments, key)) return null
+  return validProfileIdOf(state.profiles, assignments[key])
+}
+
+/** 根会话 `sessions` 记录里的有效档位(键安全、档位存在);没有或坏值返回 null。 */
+export function recordedProfileIdOf(
+  state: Pick<PluginState, 'profiles' | 'sessions'>,
+  sessionId: string | null | undefined,
+): string | null {
+  const key = normalizeSessionId(sessionId)
+  if (!key) return null
+  const sessions = state.sessions
+  if (!sessions || typeof sessions !== 'object' || !Object.hasOwn(sessions, key)) return null
+  return validProfileIdOf(state.profiles, sessions[key])
+}
+
+/**
+ * 当前档位的候选序:applied(坏值跳过) → 有效显式指派 → 根 `sessions` 记录。
+ * 三个候选共用「非空、非 none、存在于 profiles」判据,服务与装配按同一口径解析。
+ */
+export function currentProfileIdOf(
+  state: Pick<PluginState, 'profiles' | 'assignments' | 'sessions'>,
+  sessionId: string | null | undefined,
+  appliedProfileId?: unknown,
+): string | null {
+  const key = normalizeSessionId(sessionId)
+  if (!key) return null
+  return validProfileIdOf(state.profiles, appliedProfileId)
+    ?? effectiveAssignmentOf(state, key)
+    ?? recordedProfileIdOf(state, key)
+}
+
 export function defaultState(): PluginState {
   return {
     version: VERSION,
@@ -59,6 +127,7 @@ export function defaultState(): PluginState {
     lastUsedByWorkspace: {},
     profiles: JSON.parse(JSON.stringify(DEFAULT_PROFILES)),
     sessions: {},
+    assignments: {},
     baseline: normalizeBaseline(undefined),
   }
 }
@@ -74,6 +143,33 @@ export function recordSession(state: PluginState, sessionId: string, profileId: 
   const ids = Object.keys(state.sessions)
   const excess = ids.length - SESSIONS_LIMIT
   if (excess > 0) for (const id of ids.slice(0, excess)) delete state.sessions[id]
+}
+
+/**
+ * 写一条显式指派并维持 LRU 有界(ASSIGNMENTS_LIMIT):重复写入移到「最新」端,超限淘汰最旧。
+ * 返回本次被淘汰的 sessionId(供服务撤销其 live 子代理的运行时套用,「LRU 淘汰等价释放」);
+ * 没淘汰时返回空数组。
+ */
+export function recordAssignment(state: PluginState, sessionId: string, profileId: string): string[] {
+  const key = normalizeSessionId(sessionId)
+  if (!key) return []
+  if (!state.assignments) state.assignments = {}
+  delete state.assignments[key]
+  state.assignments[key] = profileId
+  const ids = Object.keys(state.assignments)
+  const excess = ids.length - ASSIGNMENTS_LIMIT
+  if (excess <= 0) return []
+  const evicted = ids.slice(0, excess)
+  for (const id of evicted) delete state.assignments[id]
+  return evicted
+}
+
+/** 清掉一条显式指派(不存在时无操作);持久指派只由 release / LRU 淘汰清除。 */
+export function releaseAssignment(state: PluginState, sessionId: string): void {
+  const key = normalizeSessionId(sessionId)
+  if (!key) return
+  if (!state.assignments) return
+  delete state.assignments[key]
 }
 
 /** 工作区映射的有界保留条数(与 sessions 同一套「最近写入在最前」的淘汰方式)。 */
@@ -185,6 +281,29 @@ function normalizeSummaries(input: unknown): Record<string, string> {
     if (typeof key !== 'string' || typeof value !== 'string' || !value.trim()) continue
     out[key] = value.trim().slice(0, 200)
   }
+  return out
+}
+
+/**
+ * 显式指派表归一化:只留「非空键、非空值、非 none、档位存在」的条目,并按 LRU 上限保留
+ * 最近写入的尾部(与 sessions 读入收缩同口径;最近写入在尾、超限淘汰最旧)。
+ */
+function normalizeAssignments(input: unknown, profiles: ContextProfile[]): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (!input || typeof input !== 'object') return out
+  for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+    const sessionId = normalizeSessionId(key)
+    if (!sessionId) continue
+    if (typeof value !== 'string') continue
+    const profileId = validProfileIdOf(profiles, value)
+    if (!profileId) continue
+    // 空白裁剪后撞名的键以靠后的为准,并保持「最近写入在尾」的 LRU 序。
+    delete out[sessionId]
+    out[sessionId] = profileId
+  }
+  const ids = Object.keys(out)
+  const excess = ids.length - ASSIGNMENTS_LIMIT
+  if (excess > 0) for (const id of ids.slice(0, excess)) delete out[id]
   return out
 }
 
@@ -320,15 +439,18 @@ function normalizeProfile(raw: unknown, index: number, legacyEnvironmentFactsOff
   }
 }
 
+/** 可读的状态版本:v2/v3/v4 为旧结构(迁移到当前版本),v5 为当前版本。 */
+const SUPPORTED_STATE_VERSIONS: ReadonlySet<unknown> = new Set<unknown>([2, 3, 4, VERSION])
+
 /**
- * 版本 2/3/4 可读:旧版本只做**结构迁移**——2 的 prompt.mode/complete 语义、
+ * 版本 2/3/4/5 可读:旧版本只做**结构迁移**——2 的 prompt.mode/complete 语义、
  * 旧 contexts 字段、缺失的新字段与状态版本;所有档位的值(名称/组/提示词/开关)
  * 原样保留。`DEFAULT_PROFILES` 只用于首次安装,不参与旧状态加载或替换。
  */
 export function normalizeState(raw: unknown): PluginState {
   const base = defaultState()
-  const record = raw as { version?: unknown; profiles?: unknown; sessions?: unknown; lastUsedId?: unknown; lastUsedByWorkspace?: unknown; baseline?: unknown } | null | undefined
-  if (!record || (record.version !== 2 && record.version !== 3 && record.version !== VERSION)) return base
+  const record = raw as { version?: unknown; profiles?: unknown; sessions?: unknown; assignments?: unknown; lastUsedId?: unknown; lastUsedByWorkspace?: unknown; baseline?: unknown } | null | undefined
+  if (!record || !SUPPORTED_STATE_VERSIONS.has(record.version)) return base
   // 旧的全局「环境事实」开关迁到每个档位的 contexts;旧顶层 baseline 复制进每个
   // 缺失 baseline 的档位(结构迁移,值不变);新状态不再有 baseline.environmentFacts。
   const rawBaseline = record.baseline
@@ -376,6 +498,8 @@ export function normalizeState(raw: unknown): PluginState {
     lastUsedByWorkspace,
     profiles: unique,
     sessions,
+    // 旧状态(v2/v3/v4)没有 assignments:补空表,不改任何档位值。
+    assignments: normalizeAssignments(record.assignments, unique),
     // 顶层 baseline 只保留给子代理解析不到根档位时的兜底;面板按档位编辑。
     baseline: normalizedBaseline,
   }

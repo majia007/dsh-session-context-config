@@ -3,6 +3,7 @@ import type { AgentLike, HostContext } from '../types.ts'
 import type { ProfileRuntime } from './profiles.ts'
 import type { SessionKit } from './sessions.ts'
 import type { StateStore } from './state-store.ts'
+import { effectiveAssignmentOf, recordedProfileIdOf, validProfileIdOf } from './state.ts'
 
 /**
  * 附加规则的 per-agent 注册面。
@@ -48,10 +49,9 @@ export function createBaselineRuntime(
 
   function profileIdForSession(sessionId: string | null): string | null {
     if (!sessionId) return null
-    const applied = profiles.applied.get(sessionId)?.profileId
-    const recorded = store.state.sessions[sessionId]
-    const id = applied ?? recorded ?? null
-    return id && id !== 'none' ? id : null
+    // 根路径仍按 applied > sessions 记录;applied 的坏值(空/已删档位)跳过再回落记录。
+    return validProfileIdOf(store.state.profiles, profiles.applied.get(sessionId)?.profileId)
+      ?? recordedProfileIdOf(store.state, sessionId)
   }
 
   /** 子代理沿 parentSession 找根;fork 会话没有 origin,本身按根处理。 */
@@ -73,6 +73,20 @@ export function createBaselineRuntime(
   }
 
   function baselineFor(agent: AgentLike): BaselineFlags {
+    // 显式指派的子代理优先用自己的档位(applied 优先,回落持久指派);未指派子代理仍沿
+    // parentSession 跟随所属根会话的档位。根会话走下面的既有路径,行为不变。
+    if (!kit.isRootAgent(agent)) {
+      const sessionId = kit.sessionIdOf(agent)
+      if (sessionId) {
+        // applied 若指向已删档位不能截断回退:先校验 applied,再看有效的显式指派。
+        const ownId = validProfileIdOf(store.state.profiles, profiles.applied.get(sessionId)?.profileId)
+          ?? effectiveAssignmentOf(store.state, sessionId)
+        if (ownId) {
+          const ownProfile = profiles.profileById(ownId)
+          if (ownProfile) return ownProfile.baseline
+        }
+      }
+    }
     const profileId = profileIdForSession(rootSessionIdOf(agent))
     const profile = profileId ? profiles.profileById(profileId) : null
     return profile?.baseline ?? store.state.baseline

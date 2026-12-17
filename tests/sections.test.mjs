@@ -105,7 +105,8 @@ test('v2 状态迁移:mode 映射 override,sections 默认空,inCompletePrompt �
     { prefix: { enabled: true, override: true, text: 'z' }, suffix: emptySlot() },
   ])
   assert.deepEqual(migrated.profiles.map((profile) => profile.sections), [{}, {}, {}])
-  assert.equal(migrated.version, 4)
+  assert.equal(migrated.version, 5)
+  assert.deepEqual(migrated.assignments, {}, '旧状态只补空指派表,不改档位值')
   assert.equal(Object.hasOwn(migrated.baseline, 'inCompletePrompt'), false)
 })
 
@@ -128,7 +129,7 @@ test('v3 状态只保留普通段的 sections=false;工具引导段、MCP 服务
   assert.deepEqual(current.profiles[0].sections, { 'harness:source': false })
 })
 
-test('v3 → v4:只做结构迁移,任何档位的值都不替换', () => {
+test('v3 → v5:只做结构迁移,任何档位的值都不替换', () => {
   const state = normalizeState({
     version: 3,
     lastUsedId: 'custom-1',
@@ -142,7 +143,8 @@ test('v3 → v4:只做结构迁移,任何档位的值都不替换', () => {
     sessions: { s1: 'custom-1' },
     baseline: { contract: false },
   })
-  assert.equal(state.version, 4)
+  assert.equal(state.version, 5)
+  assert.deepEqual(state.assignments, {})
   assert.deepEqual(state.profiles.map((profile) => profile.id), ['full', 'lean', 'minimal', 'chat', 'custom-1'])
   // 迁移只做字段/版本结构转换:名称、组、提示词都保持用户原值。
   assert.equal(state.profiles[0].name, '我的完整')

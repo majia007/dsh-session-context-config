@@ -10,7 +10,7 @@
  *   正文时按同一上限重渲染长行；被上限截断时只比已读前段并要求总行数不变；
  * - 只删 Additional（新发现的同内容重复）；文件改动后的 Updated 与删除通知保留；
  * - 显式 limit/offset 只读一段、或失败时不记录；
- * - 子代理自己的 read 不记录（它的结果不在父会话历史里）；
+ * - 有有效显式指派的子代理记录自己的 read 并剪同会话的重复注入；未指派子代理不记录也不剪；
  * - PTC 嵌套 read 不记录（模型看不到程序内部结果）；
  * - 可见内容变了（read 后文件被改）或未读尾部增删行时保留，宁可重复也不丢更新。
  */
@@ -102,7 +102,7 @@ function fakeAgent(cwd, origin) {
   return { agent, registrations }
 }
 
-function writeState(home, profile) {
+function writeState(home, profile, assignments = {}) {
   writeFileSync(join(home, 'session-context-config.json'), JSON.stringify({
     version: 4,
     lastUsedId: 'demo',
@@ -122,6 +122,7 @@ function writeState(home, profile) {
       ...profile,
     }],
     sessions: { s1: 'demo' },
+    assignments,
     baseline: { contract: false, cardReceipt: false, untrustedFiles: false },
   }))
 }
@@ -143,12 +144,13 @@ async function runStep({
   readError = false,
   readVisibility = 'none',
   origin = undefined,
+  assignments = null,
 }) {
   const root = mkdtempSync(join(tmpdir(), 'scc-read-instructions-'))
   // 项目根按宿主默认的 `.git` 标记识别；文件本身不必存在（判定只看内容摘要）。
   mkdirSync(join(root, '.git'))
   const home = mkdtempSync(join(tmpdir(), 'scc-read-instructions-home-'))
-  writeState(home, profileExtra)
+  writeState(home, profileExtra, assignments ?? {})
   const previousHome = process.env.DSH_HOME
   process.env.DSH_HOME = home
   try {
@@ -467,6 +469,33 @@ test('开启：子代理自己的 read 不记录，父会话注入保留', async
     origin: 'subagent',
   })
   assert.equal(messages.length, 1)
+})
+
+test('开启：有有效显式指派的子代理记录自己的 read，并剔除同会话的 Additional 注入', async () => {
+  const messages = await runStep({
+    profileExtra: { dedupeReadInstructions: true },
+    assignments: { s1: 'demo' },
+    sections: [additional(TARGET, 'rule one')],
+    readPath: TARGET,
+    readBody: 'rule one',
+    origin: 'subagent',
+  })
+  assert.deepEqual(messages, [])
+})
+
+test('开启：未指派或指派指向已删档位的子代理不记录也不剪', async () => {
+  for (const assignments of [null, { s1: 'ghost-profile' }]) {
+    const messages = await runStep({
+      profileExtra: { dedupeReadInstructions: true },
+      assignments,
+      sections: [additional(TARGET, 'rule one')],
+      readPath: TARGET,
+      readBody: 'rule one',
+      origin: 'subagent',
+    })
+    assert.equal(messages.length, 1)
+    assert.equal(textOf(messages).includes(`Additional instructions from: ${TARGET}`), true)
+  }
 })
 
 test('开启：基线 Instructions from 段不受影响', async () => {

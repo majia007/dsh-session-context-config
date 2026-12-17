@@ -23,9 +23,10 @@
  *   `agent-instructions` 会重新发 Additional，此时旧记录不能再用来剪，否则模型永远
  *   拿不到该文件。读不到可见面（老宿主、假会话）时退回纯进程内记录。
  *
- * 边界：只处理根会话自己发起的、从第 1 行开始且没有显式只看一段的 read（offset 缺省/1，
- * limit 缺省或覆盖到文件末尾）；子代理的 read 结果不在父会话历史里。只删 Additional，
- * 文件改动后的 Updated 与删除通知保留；记录不落盘，跨进程恢复后需要重新读过才生效。
+ * 边界：只处理根会话与有有效显式指派的子代理自己发起的、从第 1 行开始且没有显式只看
+ * 一段的 read（offset 缺省/1，limit 缺省或覆盖到文件末尾）；未指派子代理的 read 不记，
+ * PTC 程序里的嵌套 read 也不记（结果不在模型可见历史里）。只删 Additional，文件改动后
+ * 的 Updated 与删除通知保留；记录不落盘，跨进程恢复后需要重新读过才生效。
  */
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
@@ -242,7 +243,15 @@ function visibleReadKeys(agent: AgentLike): Set<string> | undefined {
   return keys
 }
 
-export function createReadInstructionTracker(kit: SessionKitLike, note: (source: string, error: unknown) => void): InstructionReadTracker {
+/**
+ * 记账范围由 `canTrack` 决定:缺省只记根会话;生产装配传入「根会话或有效显式指派子代理」
+ * 的判定(见 index.ts),让被指派子代理自己的 read 也能剪掉同会话的重复注入。
+ */
+export function createReadInstructionTracker(
+  kit: SessionKitLike,
+  note: (source: string, error: unknown) => void,
+  canTrack: (agent: AgentLike) => boolean = (agent) => kit.isRootAgent(agent),
+): InstructionReadTracker {
   const sessions = new Map<string, Map<string, InstructionReadRecord>>()
   return {
     observe(exec, result) {
@@ -251,7 +260,7 @@ export function createReadInstructionTracker(kit: SessionKitLike, note: (source:
         // 只认模型直接发起的 read：PTC 程序里的嵌套 read 结果模型看不到，不能据此跳过注入。
         if (execution?.name !== READ_TOOL_NAME || execution.parent !== undefined) return
         const agent = execution.agent
-        if (!agent || !kit.isRootAgent(agent)) return
+        if (!agent || !canTrack(agent)) return
         const outcome = result as { isError?: unknown; value?: unknown } | null
         if (!outcome || outcome.isError === true) return
         const observed = wholeFileRead(execution, outcome.value)
