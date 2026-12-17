@@ -633,7 +633,7 @@ export function SnapshotCard({ profile, patch, contexts }: {
     {
       role: 'user',
       title: '运行时上下文快照',
-      note: `以下 ${rows.length} 项拼成当前快照；内容变化时整条重发并声明取代旧快照，旧消息留在历史里。消息以 Current runtime context. This snapshot supersedes earlier runtime-context snapshots. 开头；全部关闭时新会话不发这条消息。悬停各行可查看当前注入文本。`,
+      note: `以下 ${rows.length} 项拼成当前快照；内容变化时整条重发并声明取代旧快照，旧消息留在历史里。消息以 Current runtime context. This snapshot supersedes earlier runtime-context snapshots. 开头；全部关闭时新建根会话不发这条消息。子代理仍保留身份与委派深度提示。悬停各行可查看当前注入文本。`,
     },
     ...rows.map((option) => {
       const on = option.contexts.every((name) => profile.contexts?.[name] !== false)
@@ -857,6 +857,7 @@ export function DefaultBehaviorCard({ profile, patch, askUser }: { profile: Prof
   const dedupeUserSkill = profile.injectDuplicateSkills === false
   const dedupeSkillTool = profile.dedupeSkillToolResults === true
   const dedupeRead = profile.dedupeReadInstructions === true
+  const inheritSubagents = profile.inheritSubagents === true
   const autoContinue = profile.autoContinueOnMaxTokens === true
   // ask_user_question:官方参数结构没变才允许改写(Host 在每次快照里现算)。
   // 开关 = 本插件是否接管等待;秒数 = 接管后的等待时长(留空 = 不设期限,落 -1)。
@@ -922,7 +923,7 @@ export function DefaultBehaviorCard({ profile, patch, askUser }: { profile: Prof
       title: '已读工作区指令去重',
       meta: dedupeRead ? '跳过已读' : '宿主默认',
       desc: '模型用 read 整份读过某个 AGENTS.md 后，宿主在后续文件触碰时仍会把同一份正文再注入一次。开启后，与已读内容一致的「Additional instructions from」不再注入；文件改动后的更新与删除通知仍保留。',
-      tooltip: '判定依据是本会话里 read 从第 1 行开始读（未显式只读一段）且可见内容一致：被单行上限截断的长行按同一上限重渲染后比对，被大小上限截断时只比已读前段（read 输出自带续读提示）。根会话与有有效显式指派的子代理各自记录本会话的 read（未指派子代理不记录），记录不落盘，重启或恢复会话后需要重新读过才生效。',
+      tooltip: '判定依据是本会话里 read 从第 1 行开始读（未显式只读一段）且可见内容一致：被单行上限截断的长行按同一上限重渲染后比对，被大小上限截断时只比已读前段（read 输出自带续读提示）。根会话与已指派或继承档位的子代理各自记录本会话的 read（未套用档位的子代理不记录），记录不落盘，重启或恢复会话后需要重新读过才生效。',
     }),
     h(
       'div',
@@ -1013,6 +1014,16 @@ export function DefaultBehaviorCard({ profile, patch, askUser }: { profile: Prof
       meta: autoContinue ? '自动续轮' : '宿主原样',
       desc: '模型回答因达到输出 token 上限被截断时，自动续一轮让模型接着输出，不必手动发「继续」。连续 3 次都因超长退出就停下；中间任何一次正常结束都会重置计数。',
       tooltip: '续轮以本插件自己的来源发送，不冒充人类输入。计数只在本进程内、按会话保存，重启或恢复会话后重新计；只作用于当前档位的根会话，子代理（含显式指派的子代理）不自动续轮。',
+    }),
+    h(SwitchRow, {
+      checked: inheritSubagents,
+      onChange: (checked) => patch((target) => {
+        target.inheritSubagents = checked
+      }),
+      title: '子代理继承当前档位',
+      meta: inheritSubagents ? '跟随根会话' : '仅跟随附加规则',
+      desc: '未被显式指派的子代理沿用根会话的工具和上下文设置，保留自身角色、权限限制和任务回传能力。根会话切换档位后，子代理从下一轮开始跟随。',
+      tooltip: '关闭后，未指派子代理仍会跟随根会话的附加规则。自动续轮只对根会话生效。',
     }),
   )
 }

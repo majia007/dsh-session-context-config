@@ -73,11 +73,11 @@ export function apply(ctx: HostContext): void {
   const store = createStateStore(note)
   const kit = createSessionKit(ctx, note)
   // 已读工作区指令去重:记录模型整份读过的文件与可见内容指纹(见 host/instructions.ts)。
-  // 记账范围是根会话与有有效显式指派的子代理;未指派子代理不记不剪(有效指派走共享解析)。
+  // 记账范围是根会话与已指派或继承档位的子代理。
   const readInstructions = createReadInstructionTracker(
     kit,
     note,
-    (agent) => kit.isRootAgent(agent) || effectiveAssignmentOf(store.state, kit.sessionIdOf(agent)) !== null,
+    (agent) => kit.isRootAgent(agent) || profileOf(agent) !== null,
   )
   // 输出截断后自动续轮:按会话记连续超长次数(档位开关 autoContinueOnMaxTokens)。
   const autoContinue = createMaxTokensContinuation()
@@ -142,6 +142,30 @@ export function apply(ctx: HostContext): void {
     }
   })
 
+  // 子代理只在创建、恢复或新一轮开始时跟随根档位。绝不写 sessions / 工作区默认值。
+  async function syncChild(agent: AgentLike): Promise<void> {
+    const id = kit.sessionIdOf(agent)
+    if (!id) return
+    const entry = profiles.applied.get(id)
+    const assigned = assignedProfileIdOf(id)
+    if (assigned) {
+      if (entry?.agent === agent && !entry.inherited && entry.profileId === assigned) return
+      ensureChannelFilter(agent)
+      await profiles.applyTo(agent, assigned)
+      return
+    }
+    const source = baseline.rootProfile(agent)
+    if (!source?.inheritSubagents) {
+      if (entry?.agent === agent) profiles.release(agent)
+      releaseChannelFilter(agent)
+      return
+    }
+    ensureChannelFilter(agent)
+    if (entry?.agent === agent && entry.inherited?.source === source) return
+    // 子代理保留预设人设，applyTo 不进入异步的独占段探测，首步装配前已更新。
+    await profiles.applyTo(agent, { inherit: source })
+  }
+
   ctx.on('agent/created', async (...args: never[]) => {
     try {
       const payload = args[0] as { agent?: AgentLike } | undefined
@@ -150,12 +174,7 @@ export function apply(ctx: HostContext): void {
       // 子代理也要注册:七段按所属根会话的档位取值,没有 scoped 段就落到全局兜底。
       baseline.apply(agent)
       if (!kit.isRootAgent(agent)) {
-        // 未指派子代理维持原状:不套档位、不写 sessions 记录(工作区默认档位与 fork 认亲只属根路径)。
-        // 显式指派的子代理按指派档位套用一次;同 id resume 时由这里重新套用(dispose 保留持久指派)。
-        const assignedId = assignedProfileIdOf(kit.sessionIdOf(agent))
-        if (!assignedId) return
-        ensureChannelFilter(agent)
-        await profiles.applyTo(agent, assignedId)
+        await syncChild(agent)
         return
       }
       ensureChannelFilter(agent)
@@ -201,8 +220,10 @@ export function apply(ctx: HostContext): void {
     releaseChannelFilter(agent)
     baseline.release(agent)
     environment.releaseEnvironment(agent)
-    profiles.release(agent)
     const sessionId = kit.sessionIdOf(agent)
+    const current = sessionId ? profiles.applied.get(sessionId) : undefined
+    if (current && current.agent !== agent) return
+    profiles.release(agent)
     if (sessionId) {
       readInstructions.release(sessionId)
       autoContinue.release(sessionId)
@@ -239,12 +260,14 @@ export function apply(ctx: HostContext): void {
   /**
    * 该 agent 当前归属的档位(通道过滤、注入去重与装配共用):applied 的有效值优先,
    * 坏值(空/已删档位)跳过;根会话回落 `sessions` 记录,显式指派子代理回落有效指派。
-   * 未指派子代理两侧都没有,返回 null(维持原状)。
+   * 未指派且未继承的子代理两侧都没有,返回 null(维持原状)。
    */
   function profileOf(agent: AgentLike) {
     const sessionId = kit.sessionIdOf(agent)
     if (!sessionId) return null
-    const appliedId = validProfileIdOf(store.state.profiles, profiles.applied.get(sessionId)?.profileId)
+    const entry = profiles.applied.get(sessionId)
+    if (entry?.agent === agent && entry.inherited) return entry.inherited.effective
+    const appliedId = validProfileIdOf(store.state.profiles, entry?.profileId)
     const profileId = appliedId ?? (kit.isRootAgent(agent)
       ? recordedProfileIdOf(store.state, sessionId)
       : effectiveAssignmentOf(store.state, sessionId))
@@ -252,7 +275,7 @@ export function apply(ctx: HostContext): void {
     return profiles.profileById(profileId)
   }
 
-  /** 该会话的有效显式指派(共享解析:去空白、键安全、档位仍存在);子代理只在有它时套用档位。 */
+  /** 该会话的有效显式指派(共享解析:去空白、键安全、档位仍存在)。 */
   function assignedProfileIdOf(sessionId: string | null): string | null {
     return effectiveAssignmentOf(store.state, sessionId)
   }
@@ -271,7 +294,7 @@ export function apply(ctx: HostContext): void {
     try {
       const session = args[0] as { id?: unknown } | undefined
       const event = args[1] as { type?: unknown; data?: { reason?: { kind?: unknown } } } | undefined
-      if (event?.type !== 'turn/end' || !session) return
+      if (!session || (event?.type !== 'turn/end' && event?.type !== 'turn/start')) return
       const sessionId = typeof session.id === 'string' ? session.id : null
       if (!sessionId) return
       const registry = ctx.agents as typeof ctx.agents & {
@@ -279,7 +302,12 @@ export function apply(ctx: HostContext): void {
       }
       const agent = registry.get?.(sessionId)
       // agent.session 与事件的 session 必须是同一个对象,避免 sessionId 撞车时续错会话。
-      if (!agent || agent.session !== session || !kit.isRootAgent(agent)) return
+      if (!agent || agent.session !== session) return
+      if (!kit.isRootAgent(agent)) {
+        if (event.type === 'turn/start' && !assignedProfileIdOf(sessionId)) void syncChild(agent).catch((error) => note('turn/start child', error))
+        return
+      }
+      if (event.type !== 'turn/end') return
       const profile = profileOf(agent)
       if ((profile as { autoContinueOnMaxTokens?: unknown } | null)?.autoContinueOnMaxTokens !== true) {
         // 开关关闭或该会话没套档位:清掉可能残留的连续计数,下次开启从头算。
@@ -337,25 +365,25 @@ export function apply(ctx: HostContext): void {
     const next = args[1] as () => Promise<{ kind?: unknown; messages: Array<{ role?: unknown; source?: { kind?: unknown }; content?: unknown }> }>
     const decision = await next()
     if (decision.kind === 'reject' || payload.signal?.aborted || !payload.agent) return decision
-    // 通道过滤、自动发现与新类型决策作用于根会话,以及有有效显式指派的子代理(档位随指派套用);
-    // 未指派子代理维持原状,一条都不碰。
-    if (!kit.isRootAgent(payload.agent) && assignedProfileIdOf(kit.sessionIdOf(payload.agent)) === null) return decision
+    // 自动继承的子代理仅过滤已知通道，不能把任务消息或自动决策写回根档位。
+    const discover = kit.isRootAgent(payload.agent) || assignedProfileIdOf(kit.sessionIdOf(payload.agent)) !== null
+    const profile = profileOf(payload.agent)
+    if (!discover && !profile) return decision
     // 过滤前先记账:被关掉的通道也要能在面板清单里看到内容,否则用户不知道自己
     // 挡掉了什么。
-    if (Array.isArray(decision.messages)) {
+    if (discover && Array.isArray(decision.messages)) {
       const fresh = decision.messages.filter((message) => {
         if (!message || typeof message !== 'object') return false
         if (observedMessages.has(message)) return false
         observedMessages.add(message)
         return true
       })
-      injected.observe(fresh, profileOf(payload.agent)?.id ?? 'none')
+      injected.observe(fresh, profile?.id ?? 'none')
     }
-    const profile = profileOf(payload.agent)
     // 「新发现的类型默认拦截」(档位开关 autoBlockNewChannels):第一次见到某个 source.kind
     // 就按策略当场决策——拦截记 off、放行记 on。决策写进 channels 之后就是配置,策略再改
     // 也不回改它;本次请求按返回的决策立即过滤(判据见 host/channel-decisions.ts)。
-    if (profile) {
+    if (discover && profile) {
       const decisions = decideNewChannels(decision.messages, profile)
       // 立即落盘:本次请求已经按新决策过滤,重启后不能又把它当成「新类型」重新决策一遍。
       if (decisions.length > 0) store.persistNow()
@@ -531,7 +559,7 @@ export function apply(ctx: HostContext): void {
     }
   }) as unknown as (...args: never[]) => unknown
 
-  // 全局注册 + 进入时按档位判定:未指派子代理没有档位(profileOf 返回 null),自然不介入;显式指派的子代理按自己档位生效。
+  // 全局注册 + 进入时按档位判定:子代理使用本轮继承的配置。
   // global:true 与 assemble 过滤器同一套理由——post-execute 按 exec.agent 作用域派发。
   ctx.on('tools/post-execute', skillResultDedupe, { global: true })
 
@@ -641,12 +669,7 @@ export function apply(ctx: HostContext): void {
       environment.applyEnvironment(agent)
       baseline.apply(agent)
       if (!kit.isRootAgent(agent)) {
-        // 显式指派的子代理同样要补挂:重载会带走旧的 applyTo 套用。
-        const assignedId = assignedProfileIdOf(kit.sessionIdOf(agent))
-        if (assignedId) {
-          ensureChannelFilter(agent)
-          void profiles.applyTo(agent, assignedId).catch((error) => note('reapply', error))
-        }
+        void syncChild(agent).catch((error) => note('reapply child', error))
         continue
       }
       ensureChannelFilter(agent)

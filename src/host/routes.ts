@@ -565,6 +565,8 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
         return sendJson(response, 200, {
           ok: true,
           sessionId,
+          subagent: !kit.isRootAgent(agent),
+          inherited: Boolean(entry?.inherited),
           profileId: entry?.profileId ?? recorded,
           applied: entry !== undefined && entry.profileId !== 'none',
           blank: kit.isBlank(agent),

@@ -15,21 +15,28 @@ const API_SESSION = '/session-context-config/api/session'
 
 export function SessionChip(props: ChipProps): ReactElement | null {
   const picker = usePicker(props)
-  const [status, setStatus] = useState<SessionStatus | null>(null)
+  const [response, setStatus] = useState<SessionStatus | null>(null)
+  const [failedId, setFailedId] = useState<string | null>(null)
+  const status = response?.sessionId === picker.sessionId ? response : null
   const [confirmId, setConfirmId] = useState<string | null>(null)
   const anchor = picker.anchor
+
+  useEffect(() => setConfirmId(null), [picker.sessionId, picker.open])
 
   // 工具状态也是「注入计数」的来源:挂载时就取一次,别等用户点开才知道
   // 有几个工具在注入;打开时再取一次,保证清单是最新的。
   useEffect(() => {
     if (!picker.sessionId) return
+    setFailedId(null)
     let alive = true
     request<SessionStatus>(`${API_SESSION}?id=${encodeURIComponent(picker.sessionId)}`)
       .then((value) => {
         if (alive) setStatus(value)
       })
       .catch(() => {
-        if (alive) setStatus(null)
+        if (!alive) return
+        setStatus(null)
+        setFailedId(picker.sessionId)
       })
     return () => {
       alive = false
@@ -44,8 +51,16 @@ export function SessionChip(props: ChipProps): ReactElement | null {
   // 取的(新建/ fork 的会话在旧快照的 sessions、live 里都没有),那时回落 lastUsedId
   // 会把别的档位名挂到本会话上(实测 fork 后显示「Chat」,而实际生效的是「完整」)。
   const statusProfileId = typeof status?.profileId === 'string' ? status.profileId : null
-  const selectedId = statusProfileId ?? picker.currentId
+  const subagent = status?.subagent === true
+  const canSwitch = status !== null && !subagent
+  const selectedId = statusProfileId ?? (subagent ? null : picker.currentId)
   const selected = picker.snapshot.profiles.find((item) => item.id === selectedId) ?? null
+
+  const hint = subagent ? '子代理档位由显式指派或根会话控制' : status?.blank ? '尚未开始的会话可随时切换' : '切换会重建前缀缓存'
+  const pending = failedId === picker.sessionId ? '读取失败，请重新打开' : '正在读取状态…'
+  const label = subagent
+    ? applied ? `${status?.inherited ? '继承' : '指派'} · ${selected?.name ?? statusProfileId ?? '根会话'}` : '未套用'
+    : selected?.name ?? '不处理'
 
   return h(
     Fragment,
@@ -55,8 +70,8 @@ export function SessionChip(props: ChipProps): ReactElement | null {
       compact: true,
       open: picker.open,
       onClick: () => picker.setOpen(!picker.open),
-      title: applied ? '本会话的工具档位' : '本会话未套用档位：工具按模式原样注入',
-      label: selected?.name ?? '不处理',
+      title: subagent ? hint : applied ? '本会话的工具档位' : '本会话未套用档位：工具按模式原样注入',
+      label: status ? label : '档位',
       count: status ? status.tools.filter((tool) => tool.state === ON).length : null,
     }),
     picker.open
@@ -67,7 +82,7 @@ export function SessionChip(props: ChipProps): ReactElement | null {
             'div',
             { className: menuStyles.menuHead },
             h('span', null, '本会话工具状态'),
-            h('span', { className: menuStyles.menuNote }, status?.blank ? '尚未开始的会话可随时切换' : '切换会重建前缀缓存'),
+            h('span', { className: menuStyles.menuNote }, status ? hint : ''),
           ),
           status
             ? h(
@@ -86,7 +101,7 @@ export function SessionChip(props: ChipProps): ReactElement | null {
                   : h(
                       'div',
                       { className: menuStyles.statusRow },
-                      h('span', null, status.blank ? '尚未开始 · 选中档位后从第一条消息起生效' : '未套用档位 · 工具按模式原样注入'),
+                      h('span', null, !subagent && status.blank ? '尚未开始 · 选中档位后从第一条消息起生效' : '未套用档位 · 工具按模式原样注入'),
                     ),
                 // 全部工具都进清单,区域高度固定、里面自己滚——不靠截断。
                 h(
@@ -109,9 +124,9 @@ export function SessionChip(props: ChipProps): ReactElement | null {
                   ),
                 ),
               )
-            : h('div', { className: `${menuStyles.status} ${menuStyles.mini}` }, '正在读取状态…'),
-          h('div', { className: menuStyles.menuSep }),
-          ...picker.chips.map((chip) =>
+            : h('div', { className: `${menuStyles.status} ${menuStyles.mini}` }, pending),
+          canSwitch ? h('div', { className: menuStyles.menuSep }) : null,
+          ...(canSwitch ? picker.chips : []).map((chip) =>
             h(MenuRow, {
               key: chip.id,
               selected: chip.id === selectedId,
@@ -121,7 +136,7 @@ export function SessionChip(props: ChipProps): ReactElement | null {
               onClick: () => setConfirmId(chip.id),
             }),
           ),
-          confirmId
+          canSwitch && confirmId
             ? h(
                 'div',
                 { className: menuStyles.status },

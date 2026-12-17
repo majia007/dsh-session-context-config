@@ -11,6 +11,7 @@ import { BASELINE_SECTIONS, BASELINE_TEXT } from '../src/baseline.ts'
 import { createBaselineRuntime } from '../src/host/baseline-runtime.ts'
 import { createSessionKit } from '../src/host/sessions.ts'
 import { normalizeState } from '../src/host/state.ts'
+import { childProfile } from '../src/host/subagent.ts'
 
 const off = () => ({ contract: false, requestDiscipline: false, toolOutputDiscipline: false, contextBudget: false, cardReceipt: false, untrustedFiles: false, custom: false, customText: '' })
 
@@ -183,4 +184,22 @@ test('baseline runtime:显式指派的子代理用自己档位(applied 优先),�
   assert.deepEqual(runtime.baselineFor(unassigned), rootProfile.baseline)
   // 指派指向已不存在的档位:不算有效指派,回落根档位。
   assert.deepEqual(runtime.baselineFor(ghostAssigned), rootProfile.baseline)
+})
+
+test('子代理保留宿主人设、身份与权限提示，裁剪普通上下文且不改根配置', () => {
+  const [root] = normalizeState({ version: 4, profiles: [{
+    id: 'demo', inheritSubagents: true,
+    prompt: { prefix: { enabled: true, override: true, text: 'root only' } },
+    contexts: { 'subagent:identity': false, 'subagent:delegation': false, 'sandbox:policy': false, 'harness:source': false },
+    sections: { 'harness:identity': false, 'app:web-surface': false },
+    autoContinueOnMaxTokens: true,
+  }] }).profiles
+  const child = childProfile(root)
+  assert.equal(root.inheritSubagents, true)
+  assert.equal(root.prompt.prefix.override, true)
+  assert.equal(root.contexts['subagent:identity'], false)
+  assert.equal(child.prompt.prefix.override, false)
+  assert.deepEqual(child.contexts, { 'harness:source': false })
+  assert.deepEqual(child.sections, { 'app:web-surface': false })
+  assert.equal(child.autoContinueOnMaxTokens, false)
 })

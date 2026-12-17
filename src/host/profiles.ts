@@ -1,3 +1,4 @@
+import { childProfile } from './subagent.ts'
 import { ASK_TOOL_NAME, CONTEXT_ORDER_FALLBACK, CONTEXT_ORDER_NAMES, DEFER, OFF, ON, PERSONA_ORDER_NAME, PERSONA_SECTION, PERSONA_SUFFIX_ORDER_NAME, PERSONA_SUFFIX_SECTION, SEARCH_TOOL_NAME, SELF_REGISTERED_CONTEXTS, type ContextProfile } from './constants.ts'
 import { createAskShadowRuntime, type AskToolStatus } from './ask-shadow.ts'
 import type { StateStore } from './state-store.ts'
@@ -69,6 +70,7 @@ export function exclusiveFromAssembly(assembly: unknown): ExclusivePrompt | null
 }
 
 export interface AppliedEntry {
+  inherited?: { source: ContextProfile; effective: ContextProfile }
   profileId: string
   plan: ApplyPlan
   agent: AgentLike
@@ -120,7 +122,7 @@ export interface ProfileRuntime {
   profileById(id: string): ContextProfile | null
   planFor(profile: ContextProfile, definitions: ToolDefinitionLike[], extraNames?: Iterable<string>, previousOriginals?: Map<string, ToolDefinitionLike>): ApplyPlan
   /** 应用档位。**必须 await**:预设独占提示词的探测是异步的,提前返回会让接管段漏注册。 */
-  applyTo(agent: AgentLike, profileId: string): Promise<ApplyPlan>
+  applyTo(agent: AgentLike, selection: string | { inherit: ContextProfile }): Promise<ApplyPlan>
   /** 工具表变化后的增量刷新:只动新增/消失的延迟工具与 hidden 面,未变化的保持原注册对象。 */
   refresh(agent: AgentLike): void
   /**
@@ -540,14 +542,16 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
     return { hidden: [], deferred: new Map<string, string>(), originals: new Map<string, ToolDefinitionLike>() }
   }
 
-  async function applyTo(agent: AgentLike, profileId: string): Promise<ApplyPlan> {
+  async function applyTo(agent: AgentLike, selection: string | { inherit: ContextProfile }): Promise<ApplyPlan> {
     if (disposed) return emptyPlan()
     const sessionId = kit.sessionIdOf(agent)
     const previousOriginals = sessionId ? applied.get(sessionId)?.plan?.originals : undefined
-    const profile = profileId === 'none' ? null : profileById(profileId)
-    // 独占提示词的探测必须在 release 与接管段注册**之前**(见 exclusivePrompt),而且只有档位
-    // 动了人设时才付这次干跑。它在重入守卫之外 await:探测期间不持有 applying。
-    const exclusive = profile !== null && personaIntervention(profile) ? await exclusivePrompt(agent) : null
+    const inherited = typeof selection === 'string' ? undefined
+      : { source: selection.inherit, effective: childProfile(selection.inherit) }
+    const profileId = typeof selection === 'string' ? selection : selection.inherit.id
+    const profile = inherited?.effective ?? (profileId === 'none' ? null : profileById(profileId))
+    // 继承路径保留预设人设，根会话与显式指派仍可覆盖。
+    const exclusive = !inherited && profile !== null && personaIntervention(profile) ? await exclusivePrompt(agent) : null
     // 探测是这条路径上唯一的 await 点:teardown 可能正落在这段时间里,所以回来后必须再判一次
     // (入口那次只挡「卸载之后才发起」的调用)。没有这道判断,注册会落到已 dispose 的作用域。
     if (disposed) return emptyPlan()
@@ -703,6 +707,7 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
       }
 
       const entry: AppliedEntry = {
+        inherited,
         profileId,
         plan,
         agent,
@@ -831,7 +836,7 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
     if (!entry) return
     const agentCtx = agent.ctx
     if (!agentCtx) return
-    const profile = entry.profileId === 'none' ? null : profileById(entry.profileId)
+    const profile = entry.inherited?.effective ?? (entry.profileId === 'none' ? null : profileById(entry.profileId))
     if (!profile) return
     applying += 1
     try {

@@ -92,6 +92,8 @@ export interface ContextProfile {
    * 落点是 turn/end + agent.followup();连续超长 3 次即停、非超长结束清零(见 host/max-tokens-continue.ts)。
    */
   autoContinueOnMaxTokens: boolean
+  /** 子代理是否继承根会话档位。默认关闭，附加规则始终单独跟随。 */
+  inheritSubagents: boolean
   /**
    * 新发现的注入消息类型默认拦截(默认 false = 放行)。
    *
@@ -345,6 +347,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeSkillToolResults: false,
     dedupeReadInstructions: false,
     autoContinueOnMaxTokens: false,
+    inheritSubagents: false,
     autoBlockNewChannels: false,
     windowsPathNote: true,
     groups: { workflow: DEFER, goal: DEFER, schedule: DEFER, mcp: DEFER, devtools: DEFER, other: DEFER },
@@ -366,6 +369,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeSkillToolResults: false,
     dedupeReadInstructions: false,
     autoContinueOnMaxTokens: false,
+    inheritSubagents: false,
     autoBlockNewChannels: false,
     windowsPathNote: true,
     groups: { workflow: OFF, goal: OFF, schedule: OFF, mcp: DEFER, devtools: OFF, other: DEFER },
@@ -388,6 +392,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeSkillToolResults: false,
     dedupeReadInstructions: false,
     autoContinueOnMaxTokens: false,
+    inheritSubagents: false,
     autoBlockNewChannels: false,
     windowsPathNote: true,
     groups: {
@@ -426,6 +431,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeSkillToolResults: true,
     dedupeReadInstructions: true,
     autoContinueOnMaxTokens: true,
+    inheritSubagents: false,
     autoBlockNewChannels: false,
     windowsPathNote: true,
     groups: {
@@ -479,6 +485,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeSkillToolResults: false,
     dedupeReadInstructions: true,
     autoContinueOnMaxTokens: true,
+    inheritSubagents: false,
     autoBlockNewChannels: false,
     windowsPathNote: true,
     groups: {
@@ -527,6 +534,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeSkillToolResults: false,
     dedupeReadInstructions: false,
     autoContinueOnMaxTokens: false,
+    inheritSubagents: false,
     autoBlockNewChannels: false,
     windowsPathNote: true,
     sections: {

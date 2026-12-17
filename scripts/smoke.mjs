@@ -156,7 +156,9 @@ const snapshot = {
   live: [{ sessionId: 's1', preset: 'standard', blank: true, profileId: 'standard', deferred: 1, hidden: 0, loaded: 0 }],
   diagnostics: [],
 }
+const SLOT_SESSION_ID = 's1'
 const sessionState = {
+  sessionId: SLOT_SESSION_ID,
   ok: true,
   blank: true,
   tools: tools.map((tool, index) => ({
@@ -251,7 +253,6 @@ const faces = new Map()
 /** 与宿主渲染器一致:session 作用域槽位的 inject face 收到会话 id 作为位置参数
  *  (ui-renderer/src/client/scoped-slots.tsx 的 runInject 传 binding.key)。 */
 const SESSION_SCOPED_SLOTS = new Set(['conversation.hero.options', 'conversation.session.header.actions'])
-const SLOT_SESSION_ID = 's1'
 plugin.apply({
   effect(callback) { return callback() },
   inject(_names, callback) { try { return callback({}) } catch { return () => {} } },
@@ -768,11 +769,11 @@ check('默认行为卡走统一卡头（标题 + 说明 + 分割线），且不�
   && behaviorCard()?.querySelector('.cp-msgBadge') === null)
 const cardsNow = [...panel.querySelectorAll('.cp-card')]
 check('默认行为卡排在系统提示词卡之前', cardsNow[cardsNow.indexOf(behaviorCard()) + 1]?.querySelector('.cp-msgCardTitle')?.textContent === '系统提示词')
-check('六条行为开关默认关闭（保持宿主默认行为），且是 role=switch 不是复选行', behaviorSwitches().length === 6
+check('七条行为开关默认关闭（保持宿主默认行为），且是 role=switch 不是复选行', behaviorSwitches().length === 7
   && behaviorSwitches().every((input) => input.checked === false && input.getAttribute('role') === 'switch' && input.getAttribute('aria-checked') === 'false'))
 check('行为开关用轨道样式（cp-switchInput）', behaviorSwitches().every((input) => input.classList.contains('cp-switchInput')))
 check('状态文案紧跟标题（段/上下文与行为行共用 cp-segmentMeta，提问行用 cp-askMeta）',
-  behaviorCard()?.querySelectorAll('.cp-segmentMeta').length === 5
+  behaviorCard()?.querySelectorAll('.cp-segmentMeta').length === 6
   && behaviorCard()?.querySelector('.cp-askMeta') !== null
   && behaviorCard()?.querySelector('.cp-behaviorMeta') === null)
 const askRow = () => behaviorCard()?.querySelector('.cp-askRow')
@@ -890,6 +891,18 @@ sessionState.profileId = 'lean'
 const headerStale = await mount('conversation.session.header.actions')
 const staleLabel = headerStale.querySelector('button.cp-seat .cp-seatLabel')?.textContent
 check('快照缺本会话时标签取实时 profileId', staleLabel === '精简', staleLabel)
+sessionState.subagent = true
+sessionState.inherited = true
+const childHeader = await mount('conversation.session.header.actions')
+check('子代理显示继承来源', childHeader.querySelector('.cp-seatLabel')?.textContent === '继承 · 精简')
+await click(childHeader.querySelector('button.cp-seat'))
+check('子代理工具状态可读，切档入口隐藏', lastMenu()?.querySelectorAll('.cp-statusRow').length === tools.length + 1 && lastMenu()?.querySelectorAll('.cp-row').length === 0)
+await click(childHeader.querySelector('button.cp-seat'))
+sessionState.inherited = false
+const assignedHeader = await mount('conversation.session.header.actions')
+check('显式指派不显示为继承', assignedHeader.querySelector('.cp-seatLabel')?.textContent === '指派 · 精简')
+delete sessionState.inherited
+delete sessionState.subagent
 snapshot.sessions = savedSessions
 delete sessionState.profileId
 

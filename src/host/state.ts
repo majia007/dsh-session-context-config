@@ -339,6 +339,7 @@ function normalizeProfile(raw: unknown, index: number, legacyEnvironmentFactsOff
     dedupeReadInstructions?: unknown
     /** 是否输出截断后自动续轮;缺省=false(宿主原样)。 */
     autoContinueOnMaxTokens?: unknown
+    inheritSubagents?: unknown
     /** 是否拦截新发现的注入消息类型;缺省=false(放行)。 */
     autoBlockNewChannels?: unknown
     /** 是否在交付物段末尾追加 Windows 路径说明;缺省=true(默认添加,仅 win32 生效)。 */
@@ -415,6 +416,7 @@ function normalizeProfile(raw: unknown, index: number, legacyEnvironmentFactsOff
     dedupeSkillToolResults: record?.dedupeSkillToolResults === true,
     dedupeReadInstructions: record?.dedupeReadInstructions === true,
     autoContinueOnMaxTokens: record?.autoContinueOnMaxTokens === true,
+    inheritSubagents: record?.inheritSubagents === true,
     autoBlockNewChannels: record?.autoBlockNewChannels === true,
     // 交付物段的 Windows 路径说明:缺省追加(与宿主示例的纠正需要默认生效);只有显式 false 关得掉。
     windowsPathNote: record?.windowsPathNote !== false,

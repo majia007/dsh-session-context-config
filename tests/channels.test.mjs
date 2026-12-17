@@ -7,7 +7,7 @@
  * 再注册一次(prepend),才能包住预设插件。这里用最小假 ctx 固定这个契约。
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -229,4 +229,54 @@ test('已知两条通道不进自动决策：默认拦截不会顺手关掉工�
   )
   assert.deepEqual(kindsOf(messages), ['user', 'agent-instructions', 'time-context'])
   assert.deepEqual(readState().profiles[0].channels, {})
+})
+
+test('子代理按根档位过滤，保留回传工具与运行消息，不为子代理落盘', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'scc-child-'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  t.after(() => {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    rmSync(home, { recursive: true, force: true })
+  })
+  const file = join(home, 'session-context-config.json')
+  writeFileSync(file, JSON.stringify({
+    version: 4, lastUsedId: 'legacy', sessions: { root: 'demo', other: 'legacy' },
+    profiles: [{ id: 'legacy' }, {
+      id: 'demo', inheritSubagents: true, autoBlockNewChannels: true,
+      tools: { send_message: 'off', structured_output: 'off', read: 'off' },
+      channels: { timeContext: 'off', 'subagent-settled': 'off', 'runtime-context': 'off' },
+    }],
+  }))
+  const { ctx, events } = fakeHost()
+  const nested = { id: 'mid', header: { origin: 'subagent', parentSession: 'root' } }
+  ctx.get = name => name === 'sessions' ? { get: id => id === 'mid' ? nested : undefined } : undefined
+  ctx.tools.view = () => ({ restrictableNames: ['read', 'send_message', 'structured_output'] })
+  apply(ctx)
+  const created = events.get('agent/created')[0].listener
+  for (const parentSession of ['mid', 'other', 'missing']) {
+    const { agent, registrations } = fakeAgent()
+    agent.session.header = { origin: 'subagent', parentSession }
+    let hidden = []
+    agent.ctx.tools.restrict = ({ deny }) => {
+      hidden = deny
+      return () => { hidden = [] }
+    }
+    await created({ agent })
+    const channel = registrations.find(item => item.name === 'agent/pre-step')
+    if (parentSession === 'mid') {
+      assert.deepEqual(hidden, ['read'])
+      const messages = ['time-context', 'subagent-settled', 'runtime-context', 'unknown-task']
+        .map(kind => ({ role: 'user', source: { kind }, content: kind }))
+      const result = await channel.listener({ agent }, async () => ({ kind: 'enter', messages }))
+      assert.deepEqual(result.messages, messages.slice(1))
+    } else {
+      assert.equal(channel, undefined)
+      assert.deepEqual(hidden, [])
+    }
+    events.get('agent/disposed')[0].listener({ agent })
+    assert.deepEqual(hidden, [])
+  }
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).sessions, { root: 'demo', other: 'legacy' })
 })
