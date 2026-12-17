@@ -142,14 +142,14 @@ server = 关闭       → 关闭
 
 ### DSH 默认行为（六个改写开关）
 
-这里的开关语义与其它卡相反：**开启 = 本插件介入，关闭 = 宿主原样**。只作用于当前档位的根会话。
+这里的开关语义与其它卡相反：**开启 = 本插件介入，关闭 = 宿主原样**。根会话按自己的档位生效，显式指派的子代理按指派档位生效；其中「输出截断后自动续轮」仍是根专属（子代理含显式指派都不自动续轮）。
 
 | 开关 | 档位字段（默认值） | 开启后 |
 |---|---|---|
 | 注入消息前置 | `injectedFirst`（`false`） | 工作区指令、运行时快照、技能目录三类起始上下文排到用户消息之前 |
 | 用户 /技能名 注入去重 | `injectDuplicateSkills`（`true`，语义相反） | 同一份技能正文已在可见历史里时，跳过 `/技能名` 的重复注入 |
 | skill 工具结果去重 | `dedupeSkillToolResults`（`false`） | `skill` 工具结果的同正文已在可见历史里时，只回一行「已加载」 |
-| 已读工作区指令去重 | `dedupeReadInstructions`（`false`） | 模型用 `read` 整份读过的 AGENTS.md 再被注入 `Additional instructions from:` 时跳过（含长行/大小上限截断） |
+| 已读工作区指令去重 | `dedupeReadInstructions`（`false`） | 模型用 `read` 整份读过的 AGENTS.md 再被注入 `Additional instructions from:` 时跳过（含长行/大小上限截断；根会话与有有效显式指派的子代理按各自会话生效） |
 | 调整 ask_user_question 超时时间 | `askUserTimeout`（未设置 = 不介入）+ `askUserTimeoutMode`（`pending`） | 接管等待：秒数留空 = 不设期限；填 N = N 秒后按模式落地——`pending` 返回 pending、问题仍可回答；`auto` 按推荐项结算、问题出队 |
 | 输出截断后自动续轮 | `autoContinueOnMaxTokens`（`false`） | 因输出 token 上限截断时自动发「继续」，连续 3 次超长就停 |
 
@@ -188,7 +188,7 @@ server = 关闭       → 关闭
 - 「整份读取」= `read` 从第 1 行开始读、且没有用 `limit` 显式限制到总行数以内；`offset` 不是 1、或显式 `limit` 小于总行数只读一段的不算。
 - `read` 把超长行截断（行尾有 `... (line truncated to N chars)` 标记）时不视为没读完：比对时按同一上限重渲染注入正文再比指纹。
 - 文件超过 `read` 的大小或行数上限、只返回了前段（`Output capped` / `Showing lines 1-x of y`）时，按已读前段比对，并要求注入正文总行数仍等于读取时的总行数（未读尾部增删行会保留注入）。`read` 结果自带续读提示；这类被剪掉的注入不会补发未读尾部（需要后续行时按提示续读）；指纹看不出被截掉的行尾或未读尾部只改内容不改行数的改动。
-- 记录只在本进程内、按会话保存；重启桌面或恢复会话后需要重新读过才生效。只作用于根会话，子代理自己的 read 不记录；PTC 程序里的嵌套 read 也不记录。剪枝还要求那次读取仍在会话可见面里——压缩把 read 结果移出上下文后，同一份内容会重新注入。
+- 记录只在本进程内、按会话保存；重启桌面或恢复会话后需要重新读过才生效。根会话与有有效显式指派的子代理各自记录本会话的 read（未指派子代理不记录也不剪）；PTC 程序里的嵌套 read 不记录。剪枝还要求那次读取仍在会话可见面里——压缩把 read 结果移出上下文后，同一份内容会重新注入。
 
 #### 调整 ask_user_question 超时时间
 
@@ -224,7 +224,7 @@ server = 关闭       → 关闭
 - 续轮以本插件自己的消息来源发送，不冒充人类输入；正文就是「继续」。
 - **已排队的输入优先**：轮次结束时已有排队的下一轮输入，就不再追加续轮，那一轮照常进行。
 - 计数只在本进程内、按会话保存；重启桌面或恢复会话后重新计。关闭本项或该会话未套档位时也会清掉计数。
-- 只作用于当前档位的根会话，子代理不套用。
+- 只作用于当前档位的根会话，子代理（含显式指派的子代理）不自动续轮。
 
 ### 系统提示词
 
@@ -263,7 +263,7 @@ server = 关闭       → 关闭
 | 工作区指令 | `agent-instructions` | `~/.dsh/AGENTS.md`、项目各级 AGENTS.md / CLAUDE.md、`*.local.md` 覆盖、会话中发现的子目录指令、文件变更增量更新 |
 | 时间采样 | `time-context` | 每次 `Time sampled …` 采样；宿主默认 10 分钟最多一条 |
 
-- 过滤发生在消息落盘之前：被滤掉的消息不写会话记录，已记录的历史不回改；只作用于根会话。
+- 过滤发生在消息落盘之前：被滤掉的消息不写会话记录，已记录的历史不回改；作用于根会话与显式指派的子代理（未指派子代理维持原状，消息原样放行）。
 - 与运行时上下文开关互不重叠：上下文走装配时按名过滤，`channels` 只处理这两类独立 user 消息。
 - 这两条通道的注入源不在本插件里；本插件的开关只做请求层过滤，不改变注入方的配置。
 - 两张通道卡下方是「其他注入消息（自动发现）」：按当前档位的 live 根会话聚合观察到的其它 `source.kind`，每行可关；底部也能手动输入一个 kind 提前关闭。
@@ -279,7 +279,7 @@ server = 关闭       → 关闭
 
 - 六段固定规则默认关闭；每段的标题就是注入正文的 H2。
 - 七段都排在所有宿主段之后（order 20000 起，每项 +10，自定义文本 20060），成为 system 消息的收尾。
-- 子代理跟随所属根会话的档位；解析不到根档位时用状态文件顶层的 `baseline` 兜底。
+- 未指派子代理沿 `parentSession` 跟随所属根会话的档位，显式指派的子代理用自己档位的 `baseline`；解析不到档位时用状态文件顶层的 `baseline` 兜底。
 - 固定文本不随会话变化；面板显示的是估算 token，要精确值只能看模型侧的实际用量。
 
 ### 工具说明的中文显示
@@ -298,29 +298,51 @@ server = 关闭       → 关闭
 - **fork 出来的会话**：继承来源会话的档位。**side 会话**（会话记录里 `origin: 'side'` 的侧栏分支）的会话头直接写着来源会话 id，按它查一次就继承。桌面 UI 的普通 fork 不写来源 id，插件只能按「继承前缀」的日志指纹认来源（逐条比对继承下来的事件前缀）：先找还开着的会话，再按最新优先回读最多 6 条已结束会话（600ms 预算）；来源本身记为「不处理」时 fork 也不处理。
 - **认不出来源时**（不是 fork、来源日志不可读、或来源自己没记录）：显式记成「不处理」；chip 显示「不处理」，弹层写「未套用档位 · 工具按模式原样注入」，每个工具标「原样」。在 chip 上点一个档位确认即生效（工具表整体替换，前缀缓存从第一个变化的 schema 处重建）。
 - **已开始的会话不自动跟随配置改动**：改档位配置不影响它；只有在 chip 上确认切换时才重算。
-- **子代理不套用档位**，只作用于根会话；附加规则由子代理跟随所属根会话的档位，解析不到时回落顶层 `baseline`。环境事实属于运行时上下文：根会话按档位过滤，子代理默认保留。
+- **子代理默认不套用档位**：只作用于根会话；**显式指派的子代理例外**（见下节「子代理的显式指派」）——被 `sessionContextProfiles` 服务 `assign` 的子代理按该档位套用工具表、人设、段/上下文、通道过滤与附加规则，未指派子代理仍维持原状（附加规则沿 `parentSession` 跟随所属根会话的档位，解析不到时回落顶层 `baseline`；环境事实默认保留）。自动续轮、根面板的 `live` 列表、工作区默认档位与 fork 认亲、从面板切换 live 子代理档位（直接拒绝）仍是根专属。
 - **快照何时更新**：打开配置面板（即重读一次）、手动「重新读取」、保存、切换档位时计算；页面首次挂载用到快照的 chip 时，store 为空会拉一次；快照里没有本会话时，chip 会为该会话补拉一次。同一页面内由 client store 复用，不轮询。工具目录另有 15 秒缓存。打开面板时的自动重读失败不会注销面板：旧快照继续显示，只在底部脚注提示原因。
+
+## 子代理的显式指派（Host 服务 `sessionContextProfiles`）
+
+默认子代理不套用档位。其它插件（如「工作台配置」的 `subagent_create`）可以通过本插件对外提供的 Host 服务 **`sessionContextProfiles`** 把某个子代理显式指派到档位；被指派的子代理按该档位运行，未指派子代理与根会话的既有行为不变。本插件的配置面板不提供给子代理切档位：`POST /session-context-config/api/session` 遇到 live 的子代理会话会直接返回 400 `{ ok: false, error: '子代理会话的档位由显式指派决定，不能直接切换' }`，不写会话记录与工作区默认档位；没有 live Agent 的会话保持旧行为，GET 不变。
+
+服务由 `ctx.provide('sessionContextProfiles', api)` 注册，协议 v1（消费方按可选服务接入、校验 `protocolVersion === 1` 与方法类型，服务缺失时自行降级）：
+
+| 方法 | 行为 |
+|---|---|
+| `listProfiles(): ContextProfileSummary[]` | 按状态文件 `profiles` 数组顺序返回全部档位摘要（不含 `none`）。摘要是 `{ id, name, description, workspaceInstructionsOff }`：`description` 缺失时为空串，`workspaceInstructionsOff` 表示该档位 `channels.workspaceInstructions === 'off'` |
+| `assign(sessionId, profileId): Promise<void>` | 去空白校验非空（sessionId 最长 256 字符，`__proto__` 等非法键/值拒绝）后写 `assignments`（LRU 有界）并防抖落盘；该 sessionId 有 live 根会话时在写指派之前直接拒绝（`code = 'SESSION_CONTEXT_INVALID_ARGS'`，冷会话/未创建会话仍可预指派）；若已有 live 子代理 Agent，先注册通道过滤器再立即套用该档位（`applyTo` 抛错原样抛给调用方，**不回滚**已落盘的指派）。同一会话的并发 assign 按调用序串行、后一次是终态；assign 在 `applyTo` 期间被 `release`/LRU 淘汰取代时，旧套用恢复后会撤销刚套上的运行时且不留 `applied`。空/非法参数抛带 `code = 'SESSION_CONTEXT_INVALID_ARGS'` 的 Error，档位不存在或为 `none` 抛 `code = 'SESSION_CONTEXT_UNKNOWN_PROFILE'` |
+| `release(sessionId): void` | 清掉持久指派并防抖落盘（同步生效，同时使该会话在途 assign 失效）；若该 sessionId 有 live 子代理，立即撤销运行时套用（工具表、人设、段/上下文与通道过滤器恢复原状；环境事实与附加规则段保留，附加规则改回跟随所属根会话）。不动根会话 |
+| `assignmentOf(sessionId): string \| null` | 只读有效显式指派（去空白、键安全、档位仍存在于 `profiles`）；不回退根 `sessions` 记录 |
+| `currentProfileOf(sessionId): ContextProfileSummary \| null` | 当前生效档位摘要：按「已套用（applied）> 有效显式指派（assignments）> 根 `sessions` 记录」依次取第一个非空、非 `none` 且存在于 `profiles` 的档位；坏 applied（空串/已删档位）会被跳过并继续回退，不是被它截断 |
+
+- 被显式指派的子代理按档位套用**工具表、人设、段/上下文开关、通道过滤与附加规则**；未指派子代理维持原状（附加规则沿 `parentSession` 跟随所属根会话的档位，解析不到时回落顶层 `baseline`）。
+- 根会话的档位不能经该服务指派：`assign` 遇到 live 根会话直接抛 `SESSION_CONTEXT_INVALID_ARGS`，不写 `assignments`、不动根运行时；冷会话（尚无 live Agent）仍可先预指派。
+- 持久指派只在 `release()` 或 LRU 淘汰时清除：`agent/disposed` 只释放运行时，同 id resume 时重新套用；LRU 淘汰等价 release（被挤掉的 live 子代理同样撤销运行时套用，并取消其尚未落地的在途 assign）。
+- 失败语义：`applyTo` 在注册阶段抛错会按注册逆序撤销本次已注册的占位、restrict、人设/上下文等（不把 `applied` 更新成半套），错误原样抛给调用方；已写入的 `assignments` 不回滚，需调用方决定是否 `release`，之后同一会话的 assign 队列仍可继续使用。
+- 仍是根专属的行为：工作区默认档位、fork 认亲、根面板 `live` 列表、输出截断自动续轮、从面板直接切换 live 子代理档位（拒绝）。
 
 ## 数据
 
-状态文件：`$DSH_HOME/session-context-config.json`（没有 `DSH_HOME` 时是 `~/.dsh/session-context-config.json`），当前版本 `4`：
+状态文件：`$DSH_HOME/session-context-config.json`（没有 `DSH_HOME` 时是 `~/.dsh/session-context-config.json`），当前版本 `5`：
 
 ```json
 {
-  "version": 4,
+  "version": 5,
   "lastUsedId": "none",
   "lastUsedByWorkspace": { "<规范化工作区路径>": "lean" },
   "profiles": [{ "id": "lean", "baseline": { "contract": true, "custom": false, "customText": "" }, "...": "..." }],
   "sessions": { "<sessionId>": "lean" },
+  "assignments": { "<sessionId>": "lean" },
   "baseline": { "contract": true, "requestDiscipline": true, "toolOutputDiscipline": true, "contextBudget": true, "cardReceipt": true, "untrustedFiles": true, "custom": false, "customText": "" }
 }
 ```
 
 - `profiles` 是**用户配置**；`DEFAULT_PROFILES` 只是新建模板，更新插件、重装 bundle 或升级包版本都不会改写 `profiles`。
 - `sessions` 记录会话 → 档位，用于重开旧会话时恢复；`none` 表示「不处理」。有界保留最近 500 条，被淘汰的会话重开时按「不处理」起步。
+- `assignments` 是显式指派表（sessionId → profileId），只表达「显式指派的子代理用哪个档位」；只存有效档位、不存 `none`，读入时丢弃空键/空值/`none`/未知档位与超过 256 字符的键（键与值都去空白，`__proto__` 键丢弃），键只按 `Object.hasOwn` 读、不从原型取成员。有界保留最近 500 条（LRU，最近写入在尾、超限淘汰最旧；淘汰等价 release，会撤销该会话 live 子代理的运行时套用并取消在途 assign）。
 - `lastUsedByWorkspace` 是每个工作区的默认档位（键是规范化后的绝对路径，Windows 统一小写、分隔符归一），有界保留最近 200 条；`lastUsedId` 只在拿不到 `cwd` 时兜底，并兼容旧状态。
-- 顶层 `baseline` 只在子代理解析不到根档位时兜底；面板按档位编辑 `profiles[].baseline`。
-- 版本 2 / 3 状态读入时自动迁移到 4：`prompt.mode` 的 `inherit` → 覆盖关闭，`replace` / `complete` → 覆盖开启（文本保留）；旧扁平人设迁到 `prefix`，`suffix` 默认沿用部署；旧字段 `runtimeContext` / `workingDirectory` / `baseline.environmentFacts` 迁成逐项关闭；旧档位的名称、组、提示词与开关原样保留。
+- 顶层 `baseline` 只在解析不到所属档位时兜底（未指派子代理跟根、显式指派子代理用自己档位）；面板按档位编辑 `profiles[].baseline`。
+- 版本 2 / 3 / 4 状态读入时自动迁移到 5：`prompt.mode` 的 `inherit` → 覆盖关闭，`replace` / `complete` → 覆盖开启（文本保留）；旧扁平人设迁到 `prefix`，`suffix` 默认沿用部署；旧字段 `runtimeContext` / `workingDirectory` / `baseline.environmentFacts` 迁成逐项关闭；旧状态只补空 `assignments`；旧档位的名称、组、提示词与开关原样保留。
 - 旧文件名 `context-profile.json`：首次启动会读入、写新文件，再把旧文件改名成 `context-profile.json.migrated`。要回滚旧版本，把 `.migrated` 改回原名即可。
 
 ## 接口
@@ -329,12 +351,12 @@ server = 关闭       → 关闭
 |---|---|
 | `GET/POST /session-context-config/api/state` | 读快照 / 保存档位 |
 | `GET /session-context-config/api/session?id=` | 某会话的逐工具状态（开启 / 延迟 / 关闭 / 已取定义） |
-| `POST /session-context-config/api/session` | 为某会话选定档位（`none` = 不处理） |
+| `POST /session-context-config/api/session` | 为根会话选定档位（`none` = 不处理）；live 非根子代理会话返回 400 `{ ok:false, error:'子代理会话的档位由显式指派决定，不能直接切换' }`，不写会话与工作区默认档位 |
 | `GET /session-context-config/api/preview?id=&profile=` | 干跑：某档位在该会话下的注入 / 延迟 / 隐藏清单 |
 | `GET /session-context-config/api/assemble?id=` | 干跑一次装配：工具数、原始 / 占位字符总量、段与上下文正文、请求准入复核后的上下文名单 |
 | `POST /session-context-config/api/translate` | 按需翻译一段工具描述（`{text}` → `{ok, zh}`），仅供面板显示 |
 
-全部先过宿主 connection 信任栅栏（Host / Origin / 浏览器会话认证；宿主没有该服务时回退回环 Host 校验）；POST 只接受 `application/json`。`/api/state` 的快照还带 `defaults`（当前插件版本的内置预设）、`channelsByProfile`、`observedChannelsByProfile`、`live`、`mcpServers`（宿主 MCP server 名单）、`unboundSections`（未登记的配套段告警）、`sectionSources`（段来源检测的自报告）与 `diagnostics`。
+全部先过宿主 connection 信任栅栏（Host / Origin / 浏览器会话认证；宿主没有该服务时回退回环 Host 校验）；POST 只接受 `application/json`。`/api/state` 的快照还带 `defaults`（当前插件版本的内置预设）、`channelsByProfile`、`observedChannelsByProfile`、`live`、`mcpServers`（宿主 MCP server 名单）、`unboundSections`（未登记的配套段告警）、`sectionSources`（段来源检测的自报告）与 `diagnostics`。此外本插件对外提供 Host 服务 `sessionContextProfiles`（`ctx.provide`，协议 v1），供其它插件指派/释放子代理档位，见「子代理的显式指派」。
 
 ## 已知限制
 
@@ -343,11 +365,11 @@ server = 关闭       → 关闭
 - 延迟占位保留每个参数的名称与类型，剥掉的是说明 / 示例 / 默认值与标题；超过 8 个取值的枚举也会去掉。跳过 `tool_search` 直接调用时，缺的是参数语义说明，不是类型。占位省不过标记成本的工具不延迟（见「延迟加载」），它们照常给完整定义。
 - 占位摘要只取描述首句：工具的首句若不是用途陈述，占位就说不清功能，只能靠工具名辨认。
 - 系统段的顺序由宿主 `order` 固定，面板只能包含 / 排除，不能改先后。
-- 段 / 上下文开关与附加规则都按档位、只作用于根会话；子代理跟随所属根会话的档位。
+- 段 / 上下文开关与附加规则都按档位：根会话按自己的档位生效，显式指派的子代理按指派档位生效；未指派子代理不套用工具/段/上下文，附加规则跟随所属根会话的档位。
 - 段清单来自「实际装配过的东西」：第三方插件如果压根没注册某个段，本插件也无从知道它的存在（已知的宿主段与配套段例外，见上文）。注册了但没登记成配套段的段，面板顶部会出一张「未登记的配套段」卡逐条列出；这项检测只看得到本插件装载之后的注册，检测本身失效时面板会出「配套段检测未生效」卡提示。
 - 工作区指令只能整组关：宿主已把同一批 AGENTS.md / CLAUDE.md 拼成一条消息，无法按文件过滤。
 - 关闭运行期消息 kind 会让模型看不到对应的状态更新，只在明确知道作用时关。
-- 「新发现的类型默认拦截」只对**第一次出现**的 kind 生效：已经记录过的按记录走，改开关不会回头改它们；记录条数有上限，到上限后新类型一律放行（不拦）。它也只作用于当前档位的根会话——子代理不套用档位。
+- 「新发现的类型默认拦截」只对**第一次出现**的 kind 生效：已经记录过的按记录走，改开关不会回头改它们；记录条数有上限，到上限后新类型一律放行（不拦）。它也只作用于套用档位的会话（根会话与显式指派的子代理）——未指派子代理不套用档位。
 - 不同档位的工具表不同，会话之间的前缀缓存不共享。
 - 延迟占位在宿主视图路径下会随提供方卸载自动消失（视图每次查询实时读完整表）；旧路径（旧宿主或 `tool-exec-host` 降级）仍保留旧限制：宿主不提供继承层名单，插件分不清工具卸载与被本档位挡住，于是保守保留占位。需要清掉时切一次档位或重开宿主。
 - 启用 `tool-exec-host` 时工具状态拦截降级：本插件不覆盖执行主机视图（避免远端执行失效），由 agent 作用域 `include()` 提供的工具无法延迟或关闭，面板顶部与对应只读行会说明原因；`tool-exec-host` 卸载后恢复。该降级只影响这些拦不住的工具，其余工具照常按档位生效。

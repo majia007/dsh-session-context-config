@@ -4,7 +4,7 @@
 
 DSH 的持久插件（bundle）：给新会话选择注入哪些工具、用哪段系统提示词。Host 做档位解析与装配，Client 在 Web UI 里出一个配置面板和两个切换 chip。
 
-**权限与作用边界**：所有 HTTP 路由先过宿主 connection 信任栅栏（Host/Origin/浏览器会话认证；宿主无该服务时回退回环 Host 校验）；状态落 `~/.dsh/session-context-config.json`（新文件不存在时，首次启动把 `context-profile.json` 迁入并留成 `.migrated`；`DSH_HOME` 存在时以它为准）；工具/上下文/系统段档位只作用于根会话，子代理不套用；附加规则例外——子代理沿 `parentSession` 跟随所属根会话的 `profile.baseline`。
+**权限与作用边界**：所有 HTTP 路由先过宿主 connection 信任栅栏（Host/Origin/浏览器会话认证；宿主无该服务时回退回环 Host 校验）；状态落 `~/.dsh/session-context-config.json`（新文件不存在时，首次启动把 `context-profile.json` 迁入并留成 `.migrated`；`DSH_HOME` 存在时以它为准）；工具/上下文/系统段档位默认只作用于根会话，子代理不套用；**显式指派例外**——对外 Host 服务 `sessionContextProfiles`（协议 v1）的 `assign(sessionId, profileId)` 把子代理显式指派到档位后，该子代理按此档位套用工具表、人设、段/上下文、通道过滤与附加规则，未指派子代理仍维持原状（`assign` 对 live 根会话直接拒绝并在写指派前抛 `SESSION_CONTEXT_INVALID_ARGS`，冷会话仍可预指派；同会话并发 assign 按调用序串行，release/LRU 淘汰取消在途套用并回收运行时）；附加规则对未指派子代理沿 `parentSession` 跟随所属根会话的 `profile.baseline`，显式指派时用自己档位的 `baseline`；自动续轮、根面板 `live` 列表、`/api/session` POST 切档位（拒绝 live 非根子代理会话）、工作区默认档位与 fork 认亲仍只作用于根会话。
 
 档位模型（三级状态表、四态取值与三态落地）、数据与接口格式，都已写在 `README.md`，本文不重复；本文只记代码与 git log 里读不出的约束和坑。
 
