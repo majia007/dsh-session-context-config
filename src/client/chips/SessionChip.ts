@@ -6,7 +6,7 @@ import { createElement as h, Fragment, useEffect, useState, type ReactElement } 
 import { Popover } from '../menu/popup.ts'
 import { MenuRow, Seat } from '../menu/seat.ts'
 import { request } from '../state/store.ts'
-import { DEFER, ON, STATE_LABEL } from '../state/resolve.ts'
+import { DEFER, NONE, ON, STATE_LABEL } from '../state/resolve.ts'
 import type { SessionStatus } from '../contract/types.ts'
 import { usePicker, type ChipProps } from './picker.ts'
 import menuStyles from '../menu/menu.module.css'
@@ -17,7 +17,9 @@ export function SessionChip(props: ChipProps): ReactElement | null {
   const picker = usePicker(props)
   const [response, setStatus] = useState<SessionStatus | null>(null)
   const [failedId, setFailedId] = useState<string | null>(null)
-  const status = response?.sessionId === picker.sessionId ? response : null
+  const current = response?.sessionId === picker.sessionId ? response : null
+  const unavailable = current?.unavailable === true
+  const status = unavailable ? null : current
   const [confirmId, setConfirmId] = useState<string | null>(null)
   const anchor = picker.anchor
 
@@ -31,6 +33,7 @@ export function SessionChip(props: ChipProps): ReactElement | null {
     let alive = true
     request<SessionStatus>(`${API_SESSION}?id=${encodeURIComponent(picker.sessionId)}`)
       .then((value) => {
+        if (value.sessionId !== picker.sessionId) throw new Error('会话状态与请求不匹配')
         if (alive) setStatus(value)
       })
       .catch(() => {
@@ -43,7 +46,7 @@ export function SessionChip(props: ChipProps): ReactElement | null {
     }
   }, [picker.open, picker.sessionId])
 
-  if (!picker.snapshot || !picker.sessionId) return null
+  if (!picker.sessionId) return null
 
   // 旧 Host 的快照不带 applied:缺字段时按「已套用」显示,与旧行为一致。
   const applied = status?.applied !== false
@@ -52,15 +55,24 @@ export function SessionChip(props: ChipProps): ReactElement | null {
   // 会把别的档位名挂到本会话上(实测 fork 后显示「Chat」,而实际生效的是「完整」)。
   const statusProfileId = typeof status?.profileId === 'string' ? status.profileId : null
   const subagent = status?.subagent === true
-  const canSwitch = status !== null && !subagent
-  const selectedId = statusProfileId ?? (subagent ? null : picker.currentId)
-  const selected = picker.snapshot.profiles.find((item) => item.id === selectedId) ?? null
-
-  const hint = subagent ? '子代理档位由显式指派或根会话控制' : status?.blank ? '尚未开始的会话可随时切换' : '切换会重建前缀缓存'
-  const pending = failedId === picker.sessionId ? '读取失败，请重新打开' : '正在读取状态…'
+  const archived = status?.archived === true
+  const canSwitch = status !== null && !subagent && !archived && picker.snapshot !== null
+  const selectedId = applied ? statusProfileId ?? (canSwitch ? picker.currentId : null) : NONE
+  // 历史档位可能已改名或删除，不能用当前配置覆盖当时的记录。
+  const profileName = archived
+    ? status?.profileName ?? statusProfileId
+    : picker.snapshot?.profiles.find((item) => item.id === selectedId)?.name ?? statusProfileId
+  const captured = archived && typeof status?.capturedAt === 'number'
+    ? new Date(status.capturedAt).toLocaleString('zh-CN')
+    : null
+  const readOnlyHint = archived ? '历史快照 · 只读' : subagent ? '子代理档位由显式指派或根会话控制' : null
+  const hint = readOnlyHint ?? (status?.blank ? '尚未开始的会话可随时切换' : '切换会重建前缀缓存')
+  const failed = failedId === picker.sessionId
+  const pending = unavailable ? '此会话没有历史工具快照' : failed ? '读取失败，请重新打开' : '正在读取状态…'
   const label = subagent
-    ? applied ? `${status?.inherited ? '继承' : '指派'} · ${selected?.name ?? statusProfileId ?? '根会话'}` : '未套用'
-    : selected?.name ?? '不处理'
+    ? applied ? `${status?.inherited === false ? '指派' : '继承'} · ${profileName ?? '未知档位'}` : '未套用'
+    : !applied || selectedId === NONE ? '不处理' : profileName ?? '未知档位'
+  const seatLabel = archived ? `历史 · ${label}` : status ? label : unavailable ? '无历史快照' : failed ? '读取失败' : '档位'
 
   return h(
     Fragment,
@@ -69,9 +81,13 @@ export function SessionChip(props: ChipProps): ReactElement | null {
       anchorRef: anchor,
       compact: true,
       open: picker.open,
-      onClick: () => picker.setOpen(!picker.open),
-      title: subagent ? hint : applied ? '本会话的工具档位' : '本会话未套用档位：工具按模式原样注入',
-      label: status ? label : '档位',
+      onClick: () => {
+        // 会话可能刚刚结束，重读完成前不展示旧的切档入口。
+        if (!picker.open) setStatus(null)
+        picker.setOpen(!picker.open)
+      },
+      title: !status ? pending : readOnlyHint ?? (applied ? '本会话的工具档位' : '本会话未套用档位：工具按模式原样注入'),
+      label: seatLabel,
       count: status ? status.tools.filter((tool) => tool.state === ON).length : null,
     }),
     picker.open
@@ -88,6 +104,7 @@ export function SessionChip(props: ChipProps): ReactElement | null {
             ? h(
                 'div',
                 { className: menuStyles.status },
+                captured ? h('div', { className: menuStyles.mini }, `记录时间 · ${captured}`) : null,
                 // 未套用档位时不列「开启/延迟/关闭」:那三组数字统计的是已应用的 plan,
                 // 未应用的会话恒显示「全开启」,读起来像某个档位真的生效了。
                 applied
@@ -101,7 +118,7 @@ export function SessionChip(props: ChipProps): ReactElement | null {
                   : h(
                       'div',
                       { className: menuStyles.statusRow },
-                      h('span', null, !subagent && status.blank ? '尚未开始 · 选中档位后从第一条消息起生效' : '未套用档位 · 工具按模式原样注入'),
+                      h('span', null, !archived && !subagent && status.blank ? '尚未开始 · 选中档位后从第一条消息起生效' : '未套用档位 · 工具按模式原样注入'),
                     ),
                 // 全部工具都进清单,区域高度固定、里面自己滚——不靠截断。
                 h(

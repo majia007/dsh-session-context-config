@@ -359,7 +359,7 @@ server = 关闭       → 关闭
 | 路由 | 用途 |
 |---|---|
 | `GET/POST /session-context-config/api/state` | 读快照 / 保存档位 |
-| `GET /session-context-config/api/session?id=` | 某会话的逐工具状态（开启 / 延迟 / 关闭 / 已取定义） |
+| `GET /session-context-config/api/session?id=` | 实时工具状态，子代理释放后返回只读历史快照（`archived`），无记录时返回 `unavailable` |
 | `POST /session-context-config/api/session` | 为根会话选定档位（`none` = 不处理）；live 非根子代理会话返回 400 `{ ok:false, error:'子代理会话的档位由显式指派决定，不能直接切换' }`，不写会话与工作区默认档位 |
 | `GET /session-context-config/api/preview?id=&profile=` | 干跑：某档位在该会话下的注入 / 延迟 / 隐藏清单 |
 | `GET /session-context-config/api/assemble?id=` | 干跑一次装配：工具数、原始 / 占位字符总量、段与上下文正文、请求准入复核后的上下文名单 |
@@ -386,3 +386,9 @@ server = 关闭       → 关闭
 ## 反馈
 
 问题与建议：<https://github.com/majia007/dsh-session-context-config/issues>。
+
+### 已停止子代理的档位
+
+打开会话头的档位菜单，可查看最后一次轮次结束时记录的档位名称、来源、记录时间和工具状态。恢复运行后优先显示实时状态。旧会话没有快照时显示「无历史快照」，不会根据当前根档位猜测。
+
+快照保存在 `$DSH_HOME/session-context-config-history/`，每个子代理只留最新一份，最多保留 100 个子代理。快照包含会话 ID 和工具名，不保存对话正文、工具参数或提示词。删除该目录即可清除历史快照，不影响档位设置。

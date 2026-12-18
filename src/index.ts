@@ -304,6 +304,8 @@ export function apply(ctx: HostContext): void {
       // agent.session 与事件的 session 必须是同一个对象,避免 sessionId 撞车时续错会话。
       if (!agent || agent.session !== session) return
       if (!kit.isRootAgent(agent)) {
+        // turn/end 时工具和档位仍可用；等 agent/disposed 再读会丢失作用域。
+        if (event.type === 'turn/end') routes.captureChild(agent)
         if (event.type === 'turn/start' && !assignedProfileIdOf(sessionId)) void syncChild(agent).catch((error) => note('turn/start child', error))
         return
       }

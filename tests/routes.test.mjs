@@ -7,6 +7,9 @@
  * 不经过 HTTP:直接调 createRoutes().snapshot(),验证的是面板真正消费的形状。
  */
 import assert from 'node:assert/strict'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 
 import { createInjectedMessages } from '../src/host/injected.ts'
@@ -282,7 +285,7 @@ test('snapshot:其他注入消息按档位分组,不混入并行会话', async (
     },
     store: { state, persistNow: () => {}, persistSoon: () => {} },
     kit: {
-      isRootAgent: () => true,
+      isRootAgent: value => value?.session?.header?.origin !== 'subagent',
       sessionOf: (value) => value?.session ?? null,
       cwdOf: (value) => value?.session?.header?.cwd ?? null,
       sessionIdOf: (value) => value?.sessionId ?? null,
@@ -543,4 +546,44 @@ test('snapshot:live 列表仍只列根会话,显式指派的子代理不进根�
   const { routes } = harness({ extraAgents: [sub] })
   const snapshot = await routes.snapshot()
   assert.deepEqual(snapshot.live.map((entry) => entry.sessionId), ['s1'])
+})
+
+test('子代理历史：保留最后一轮工具状态，恢复时优先 live，离线只读且不反推旧会话', async t => {
+  const previous = process.env.DSH_HOME
+  const home = mkdtempSync(join(tmpdir(), 'scc-history-'))
+  process.env.DSH_HOME = home
+  t.after(() => {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    rmSync(home, { recursive: true, force: true })
+  })
+  const { routes, agent, profiles } = harness()
+  routes.captureChild(agent)
+  assert.deepEqual(readdirSync(home), [])
+  agent.session.header.origin = 'subagent'
+  const entry = profiles.applied.get('s1')
+  entry.inherited = { effective: { name: '当时的名称' } }
+  entry.plan = { hidden: ['pwsh'], deferred: new Map([['read', '摘要']]) }
+  const live = (await sessionStatus(routes, 's1')).body
+  routes.captureChild(agent)
+  const dir = join(home, 'session-context-config-history')
+  const raw = readFileSync(join(dir, readdirSync(dir)[0]), 'utf8')
+  assert.ok(!raw.includes('摘要') && !raw.includes('人类输入') && !raw.includes('绝对路径'))
+  const cold = harness()
+  cold.agent.sessionId = 'other'
+  const saved = (await sessionStatus(cold.routes, 's1')).body
+  assert.equal(saved.archived, true)
+  assert.equal(saved.inherited, true)
+  assert.equal(saved.profileName, '当时的名称')
+  assert.ok(saved.capturedAt > 0)
+  assert.deepEqual(saved.tools, live.tools)
+  assert.equal(saved.tools.find(tool => tool.name === 'pwsh').state, 'off')
+  assert.equal(saved.tools.find(tool => tool.name === 'read').state, 'defer')
+  assert.equal((await sessionSwitch(cold.routes, { sessionId: 's1', profileId: 'full' })).status, 409)
+  assert.equal((await sessionStatus(cold.routes, 'older')).body.unavailable, true)
+  profiles.applied.clear()
+  assert.equal((await sessionStatus(routes, 's1')).body.applied, false)
+  routes.captureChild(agent)
+  assert.equal(readdirSync(dir).length, 1)
+  assert.equal((await sessionStatus(cold.routes, 's1')).body.applied, false)
 })

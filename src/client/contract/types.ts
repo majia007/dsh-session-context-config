@@ -200,6 +200,12 @@ export interface AskToolStatus {
 
 /** 会话内工具状态(GET /api/session 的返回)。 */
 export interface SessionStatus {
+  /** 会话已结束且没有可展示的历史记录。 */
+  unavailable?: boolean
+  /** 历史快照使用采集时的名称和毫秒时间戳。 */
+  archived?: boolean
+  profileName?: string | null
+  capturedAt?: number
   subagent?: boolean
   inherited?: boolean
   ok: boolean
