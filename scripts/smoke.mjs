@@ -545,7 +545,7 @@ await click(tabByText('完整'))
 check('切回完整恢复本档位勾选', fixedBaselineRows().every((row) => row?.querySelector('input[type="checkbox"]')?.checked === true))
 check('六段固定文本的 tooltip 是注入全文，首行标题与行标题一致', (
   fixedBaselineRows().every((row, index) => (row?.getAttribute('title') ?? '').split('\n')[0] === `## ${baselineLabels[index]}`) &&
-  rowByText('工作契约')?.getAttribute('title')?.includes('## 工作契约\n\n- 不可逆') === true &&
+  rowByText('工作契约')?.getAttribute('title')?.includes('## 工作契约\n\n- 未知即实证') === true &&
   rowByText('请求纪律')?.getAttribute('title')?.includes('## 请求纪律\n\n本节是「信息足够就行动」') === true &&
   rowByText('工具与输出纪律')?.getAttribute('title')?.includes('## 工具与输出纪律\n\n- 工具批次') === true &&
   rowByText('卡片回执')?.getAttribute('title')?.includes('## 卡片回执\n\n- 工具结果注明') === true &&

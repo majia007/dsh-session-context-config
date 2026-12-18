@@ -103,20 +103,21 @@ server = 关闭       → 关闭
 
 插件自带 6 个通用预设，用于首次初始化与新建档位：直接点「+ 新建档位」= 全启用模板（附加规则仍默认关闭）；悬停按钮出现下拉，选中某个预设复制成 `custom-*` 新档位。它们不是已安装配置的副本——更新插件不会改写你的档位，只有首次安装（没有状态文件）才会以它们初始化。
 
-| 预设 | 工具面 | 提示词 / 上下文 |
-|---|---|---|
-| 完整 | 文件、搜索、终端、交互、技能、协作、平台开启；编排、目标、调度、插件开发、MCP、第三方与 Computer Use 延迟 | 人设沿用部署；全部上下文与段默认注入 |
-| 精简 | 在完整基础上隐藏编排与计划、调度、目标、插件开发；MCP、第三方与 Computer Use 保持延迟 | 人设沿用部署；不额外关闭上下文或段 |
-| 极简 | 文件、搜索、终端、平台开启；交互、技能、协作、编排、目标、调度、MCP、插件开发、第三方与 Computer Use 全部隐藏 | 前置人设使用插件内置的 `MINIMAL_PROMPT`；可选上下文只留沙箱与审批说明，并关掉根代理身份 |
-| Chat | 全部组与工具关闭（宿主保留名 `run_code` 除外） | 双人设槽关闭；已知运行时上下文全部关闭；工作区指令、时间采样、技能目录三个通道关闭；身份、源码、Web、文件引用、交付物引用、计划模式两段关闭 |
-| Lite | 文件、终端组开启，平台组关闭；搜索组关闭，只用工具级「开启」点名 `grep` / `glob`；交互组只留 `present`；`skill` 用工具级「开启」提回；MCP、第三方与 Computer Use 延迟 | 前置人设使用 `LITE_PROMPT`，后缘关闭；保留沙箱与审批说明，关闭身份、源码、Web、文件引用段；注入消息前置、三类去重与截断续轮默认开启 |
-| Zen | 在 Lite 基础上把 MCP、第三方与 Computer Use 也全部关闭——没有延迟工具，`tool_search` 一并隐藏 | 提示词同 Lite；另外关闭工作区指令（含全局 AGENTS.md）、技能目录、交付物文件引用段；`skill` 不可见 |
+| 预设 | 说明 |
+|---|---|
+| Full | 常用读写、搜索、技能入口与平台工具直接加载，其余能力按需延迟；行为增强、附加规则与自定义寄语全开。 |
+| Standard | 在 Full 基础上隐藏调度与插件开发，其余同 Full。 |
+| Balanced | 在 Standard 基础上隐藏协作与编排、精简子代理上下文，其余同 Standard。 |
+| Lite | 文件、搜索与 skill 入口直接加载，其余能力按需延迟（含 Web、终端、MCP）；关闭平台、插件开发、调度与协作编排类能力；Lite 人设，附加规则全关。 |
+| Zen | 仅文件与搜索直接加载，终端、交互与目标按需延迟；其余工具关闭，不注入可经命令行获取的环境信息；保留文件链接格式说明并默认拦截新注入类型；Lite 人设，附加规则全关。 |
+| Chat | 关闭全部工具与注入（宿主保留的 `run_code` 入口除外），关闭人设与附加规则，默认拦截新注入类型。 |
 
-- **完整 / 精简** 沿用部署人设；**极简** 使用 `MINIMAL_PROMPT`；**Chat** 两个槽位都关闭；**Lite / Zen** 前置用 `LITE_PROMPT`（首行声明 `powered by the {{model}} model` 与运行在 DeepSeek Harness），后缘关闭。
-- **附加规则**：所有内置预设默认全关（六段固定提示词与自定义文本都不注入）。附加规则是用户偏好而非档位语义，用哪个档位就自己在面板里勾；已安装档位以状态文件里的 `baseline` 为准。
-- **Chat** 是「只聊天」模板：工具、运行时上下文与三条注入通道全部关闭，计划模式的两段也显式关闭（模式驱动的段不会自己变空），适合纯对话；唯一关不掉的是宿主保留名（PTC 程序入口），它和它的引导段照旧发送；第三方插件自己注册的段与上下文无法预知名字，只能由你在面板里逐项关。
-- **CUA 单独成组，PTC 程序入口分属两组**：Computer Use 的 `cua`（只有 `ptc` 预设的 Agent 注册原始工具）与 `cua_run_code`（其余预设注册程序入口）同属 **`cua`** 组，组开关对两套预设统一生效——完整 / 精简 / Lite 里 `cua` 组延迟，极简 / Zen / Chat 里关闭。PTC 的 `run_code` 属于「其他」组：它是「批量执行方式」的入口而不是功能，且是宿主保留名，档位不能隐藏 / 延迟它（面板里是只读行），所以上面这些档位对它一律「开启」；讲它用法的 `tools:ptc-only` / `tools:sdk` 引导段同理保留（档位不裁它们），否则会出现「工具在、说明没了」。`cua_run_code` 不是保留名，随 `cua` 组延迟 / 关闭；只有组合启用了 `tool-exec-host` 时降级为不可修改（见「工具目录」）。
-- **Lite / Zen** 的工具面是 `read/write/edit/read_image` + `grep/glob` + `pwsh/job_*`；Lite 另有 `present` 与 `skill`，Zen 连这两个也不可见。搜索组**关闭**，`grep` / `glob` 用工具级「开启」提回——组级「开启」会连组内其它搜索工具一起放开（装载 session-query 后，五个会话检索工具会跟着注入），工具级 force 只点名这两个。Lite 还把 `present` 从交互组提回；两者都不给 `ask_user_question` / `todo_write`。两者都保留沙箱与审批说明——这两段在完全权限下也不是空文本（一个说明「文件系统不限制修改」，另一个说明「审批请求会被自动拒绝、别请求升级」）。
+- **直接加载与延迟**：六个非 Chat 预设都把终端（`pwsh` 等）设为延迟，按需经 `tool_search` 取回完整定义；交互、目标、MCP 与第三方等同样按需延迟。Full / Standard / Balanced 覆盖其余能力；Lite 关闭平台、插件开发、调度、CUA 与协作编排；Zen 再关闭 MCP、第三方、技能与平台。
+- **内置 Web 工具**：`web_search` / `web_fetch` 在 MCP 未关闭的档位（Full / Standard / Balanced / Lite）与 MCP 中的等效工具一起延迟；Zen / Chat 的 MCP 关闭，两者随之隐藏。`apply_patch` 随 `files` 组默认开启。
+- **人设与附加规则**：Full / Standard / Balanced 沿用部署人设，六段附加规则与自定义寄语全开；Lite / Zen 前置使用 `LITE_PROMPT`（首行声明 `powered by the {{model}} model` 与运行在 DeepSeek Harness），后缘关闭，附加规则全关；Chat 双槽位与附加规则全关。
+- **上下文与注入**：六档统一关闭 `harness:source` 与 `app:web-surface`。除 Chat 外保留 `sandbox:policy`、`approval:policy`（按会话动态生成当前策略说明；完全权限下说明不限制修改、审批自动拒绝，是模型判断边界的唯一来源）。Lite 打开环境事实（platform / shell / git）；Zen / Chat 关闭环境事实与 workspace-mods 扩展上下文——Zen 的设计原则是**可经命令行获取、又非所有任务必需的信息不默认注入**。Zen 保留 `ui:deliverable-file-references` 段，在 `present` 不可用时仍提供 Markdown 链接格式说明（Windows 路径尤其需要）。
+- **行为增强**：Full / Standard / Balanced / Lite / Zen 默认开启注入消息前置、两类技能正文去重、已读工作区指令去重、输出截断自动续轮与问询永不超时；Chat 保持宿主默认。Zen / Chat 默认拦截新发现的注入类型（`channels` 里已记录的 `on` 项作为白名单）。
+- **CUA 与保留名**：Computer Use 的 `cua` 与 `cua_run_code` 同属独立的 `cua` 组——Full / Standard / Balanced 延迟，Lite / Zen / Chat 关闭。`run_code` 是宿主保留名，任何档位都关不掉、延迟不掉；讲它用法的 `tools:ptc-only` / `tools:sdk` 引导段同理保留。
 - **新建档位**：两种入口都只改面板草稿，保存前不写状态文件，也不会切换当前会话的档位。
 - **档位顺序**：页签行右侧的「左移 / 右移」把**当前激活的档位**在页签里挪一位（首位不能左移、末位不能右移）。这个顺序就是状态文件里 `profiles` 的数组顺序，页签、新会话 chip 与会话头部弹层都按它排列。调整只改草稿，点「保存」才落盘，「重新读取」会丢弃。
 
@@ -275,9 +276,10 @@ server = 关闭       → 关闭
 
 ### 附加规则（按档位）
 
-「系统提示词」卡底部的「额外注入」区有 7 项：工作契约、请求纪律、工具与输出纪律、上下文与长任务、卡片回执、不可信下载、自定义文本。前六项是固定文本，自定义文本支持多行（上限 20000 字符）；勾选才注入，未勾选也可先编辑，留空不发送。
+「系统提示词」卡底部的「额外注入」区有 7 项：工作契约、请求纪律、工具与输出纪律、上下文与长任务、卡片回执、不可信下载、自定义文本。前六项是固定文本（从全局指令提炼并同步：实证优先、指令遵循、工具调用与输出、命令与脚本/临时文件、排查与子代理、Git 等），自定义文本支持多行（上限 20000 字符）；勾选才注入，未勾选也可先编辑，留空不发送。
 
-- 六段固定规则默认关闭；每段的标题就是注入正文的 H2。
+- 新建/自定义档位默认六段固定规则全关；内置 Full / Standard / Balanced 默认全开并附自定义寄语，Lite / Zen / Chat 全关。
+- 六段固定规则的标题就是注入正文的 H2。
 - 七段都排在所有宿主段之后（order 20000 起，每项 +10，自定义文本 20060），成为 system 消息的收尾。
 - 未指派子代理沿 `parentSession` 跟随所属根会话的档位，显式指派的子代理用自己档位的 `baseline`；解析不到档位时用状态文件顶层的 `baseline` 兜底。
 - 固定文本不随会话变化；面板显示的是估算 token，要精确值只能看模型侧的实际用量。
@@ -329,10 +331,10 @@ server = 关闭       → 关闭
 {
   "version": 6,
   "lastUsedId": "none",
-  "lastUsedByWorkspace": { "<规范化工作区路径>": "lean" },
-  "profiles": [{ "id": "lean", "baseline": { "contract": true, "custom": false, "customText": "" }, "...": "..." }],
-  "sessions": { "<sessionId>": "lean" },
-  "assignments": { "<sessionId>": "lean" },
+  "lastUsedByWorkspace": { "<规范化工作区路径>": "standard" },
+  "profiles": [{ "id": "standard", "baseline": { "contract": true, "custom": false, "customText": "" }, "...": "..." }],
+  "sessions": { "<sessionId>": "standard" },
+  "assignments": { "<sessionId>": "standard" },
   "baseline": { "contract": true, "requestDiscipline": true, "toolOutputDiscipline": true, "contextBudget": true, "cardReceipt": true, "untrustedFiles": true, "custom": false, "customText": "" }
 }
 ```

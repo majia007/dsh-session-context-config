@@ -118,7 +118,7 @@ Host 与 Client 的文件级清单在各模块文档的组件锚点表。
 
 | 加什么 | Host | Client | 文档/测试 |
 |---|---|---|---|
-| 档位开关（如六个默认行为开关） | `ContextProfile` 字段 + `DEFAULT_PROFILES` 五个预设 + `normalizeProfile` 默认值 | `contract/types.ts` 的 `Profile` + `allOnProfile` + 对应卡片控件 | README 的档位字段说明 + `tests/defaults.test.mjs` |
+| 档位开关（如六个默认行为开关） | `ContextProfile` 字段 + `DEFAULT_PROFILES` 六个预设 + `normalizeProfile` 默认值 | `contract/types.ts` 的 `Profile` + `allOnProfile` + 对应卡片控件 | README 的档位字段说明 + `tests/defaults.test.mjs` |
 | 运行时上下文 | `CONTEXT_ORDER_NAMES`/`CONTEXT_ORDER_FALLBACK` 常量 + 关闭时的同名空影子与 assemble 过滤 | `CONTEXT_SWITCHES` 的中文名/说明 | — |
 | 系统段 | 无需登记（自动发现）；受保护段走专用开关；配套段（`tool:*` / `mcp:<server>` 及 `COMPANION_SECTION_MEMBERS` 里的段）强绑定来源状态，自动隐藏、不单独配置。**关段是「撤回」（保留条目、`text` 置空），不是从装配里删掉**——宿主把省略读作维持原状，删了撤不回已提交的段（见 Host 文档的坑）。新增「段名不带工具名」的配套段要登记进 `tool-guides.ts` 的成员表（漏登记由段来源检测与 `pnpm scan-sections` 提示） | 需要在面板命名时补 `SECTION_OPTIONS` 并标 `companion`（配套段列成只读行 + 绑定明细） | `tests/host.test.mjs` 的成员表、成员展开与名字口径用例；`tests/sections.test.mjs` 的撤回语义用例 |
 | 工具/组归类 | `constants.ts` 组表 + `known-tools.ts` / `dynamic-tools.ts` + `cua-tools.ts`（CUA 静态定义；宿主升级后重跑 `pnpm gen-known-tools` 与 `pnpm gen-dynamic-tools`） | `translations.ts` 中文说明 | `tests/defaults.test.mjs` 的组快照、`tests/catalog.test.mjs` 的 CUA 静态补行 |
