@@ -156,7 +156,9 @@ const snapshot = {
   live: [{ sessionId: 's1', preset: 'standard', blank: true, profileId: 'standard', deferred: 1, hidden: 0, loaded: 0 }],
   diagnostics: [],
 }
-const sessionState = {
+const SLOT_SESSION_ID = 's1'
+let sessionState = {
+  sessionId: SLOT_SESSION_ID,
   ok: true,
   blank: true,
   tools: tools.map((tool, index) => ({
@@ -198,6 +200,9 @@ globalThis.fetch = async (url, options) => {
     return new Promise((resolve) => {
       releaseState = () => resolve({ ok: true, status: 200, text: async () => JSON.stringify(snapshot) })
     })
+  }
+  if (target.includes('/api/session') && sessionState === null) {
+    return { ok: false, status: 500, text: async () => JSON.stringify({ ok: false, error: '读取异常' }) }
   }
   const body = target.includes('/api/session') ? sessionState : snapshot
   return { ok: true, status: 200, text: async () => JSON.stringify(body) }
@@ -251,7 +256,6 @@ const faces = new Map()
 /** 与宿主渲染器一致:session 作用域槽位的 inject face 收到会话 id 作为位置参数
  *  (ui-renderer/src/client/scoped-slots.tsx 的 runInject 传 binding.key)。 */
 const SESSION_SCOPED_SLOTS = new Set(['conversation.hero.options', 'conversation.session.header.actions'])
-const SLOT_SESSION_ID = 's1'
 plugin.apply({
   effect(callback) { return callback() },
   inject(_names, callback) { try { return callback({}) } catch { return () => {} } },
@@ -769,11 +773,11 @@ check('默认行为卡走统一卡头（标题 + 说明 + 分割线），且不�
   && behaviorCard()?.querySelector('.cp-msgBadge') === null)
 const cardsNow = [...panel.querySelectorAll('.cp-card')]
 check('默认行为卡排在系统提示词卡之前', cardsNow[cardsNow.indexOf(behaviorCard()) + 1]?.querySelector('.cp-msgCardTitle')?.textContent === '系统提示词')
-check('六条行为开关默认关闭（保持宿主默认行为），且是 role=switch 不是复选行', behaviorSwitches().length === 6
+check('七条行为开关默认关闭（保持宿主默认行为），且是 role=switch 不是复选行', behaviorSwitches().length === 7
   && behaviorSwitches().every((input) => input.checked === false && input.getAttribute('role') === 'switch' && input.getAttribute('aria-checked') === 'false'))
 check('行为开关用轨道样式（cp-switchInput）', behaviorSwitches().every((input) => input.classList.contains('cp-switchInput')))
 check('状态文案紧跟标题（段/上下文与行为行共用 cp-segmentMeta，提问行用 cp-askMeta）',
-  behaviorCard()?.querySelectorAll('.cp-segmentMeta').length === 5
+  behaviorCard()?.querySelectorAll('.cp-segmentMeta').length === 6
   && behaviorCard()?.querySelector('.cp-askMeta') !== null
   && behaviorCard()?.querySelector('.cp-behaviorMeta') === null)
 const askRow = () => behaviorCard()?.querySelector('.cp-askRow')
@@ -891,6 +895,18 @@ sessionState.profileId = 'lean'
 const headerStale = await mount('conversation.session.header.actions')
 const staleLabel = headerStale.querySelector('button.cp-seat .cp-seatLabel')?.textContent
 check('快照缺本会话时标签取实时 profileId', staleLabel === '精简', staleLabel)
+sessionState.subagent = true
+sessionState.inherited = true
+const childHeader = await mount('conversation.session.header.actions')
+check('子代理显示继承来源', childHeader.querySelector('.cp-seatLabel')?.textContent === '继承 · 精简')
+await click(childHeader.querySelector('button.cp-seat'))
+check('子代理工具状态可读，切档入口隐藏', lastMenu()?.querySelectorAll('.cp-statusRow').length === tools.length + 1 && lastMenu()?.querySelectorAll('.cp-row').length === 0)
+await click(childHeader.querySelector('button.cp-seat'))
+sessionState.inherited = false
+const assignedHeader = await mount('conversation.session.header.actions')
+check('显式指派不显示为继承', assignedHeader.querySelector('.cp-seatLabel')?.textContent === '指派 · 精简')
+delete sessionState.inherited
+delete sessionState.subagent
 snapshot.sessions = savedSessions
 delete sessionState.profileId
 
@@ -906,6 +922,34 @@ const untouchedRows = [...(untouchedMenu?.querySelectorAll('.cp-statusRow') ?? [
 const untouchedCells = untouchedRows.slice(1).map((row) => row.querySelector('.cp-st')?.textContent)
 check('未套用:首行是状态说明而不是三态数字', untouchedRows[0]?.textContent?.includes('未套用档位') === true, untouchedRows[0]?.textContent)
 check('未套用:每个工具都标「原样」', untouchedCells.length === tools.length && untouchedCells.every((text) => text === '原样'), untouchedCells.join(','))
+
+console.log('\n[session header] 历史快照与读取失败')
+await click(headerUntouched.querySelector('button.cp-seat'))
+const originalStatus = sessionState
+const capturedAt = Date.UTC(2026, 10, 19, 9, 10, 11)
+sessionState = { ...originalStatus, archived: true, capturedAt, applied: true, profileId: 'standard', profileName: '当时的档位' }
+// 同一挂载实例由 live 变为历史会话，重新打开后必须移除切档入口。
+const historySeat = headerUntouched.querySelector('button.cp-seat')
+await click(historySeat)
+check('历史根会话保留旧名称和快照工具数', historySeat.querySelector('.cp-seatLabel')?.textContent === '历史 · 当时的档位' && historySeat.querySelector('.cp-seatCount')?.textContent === String(expectedOn))
+check('历史工具状态只读并显示记录时间', lastMenu()?.textContent.includes(new Date(capturedAt).toLocaleString('zh-CN')) && lastMenu()?.textContent.includes('历史快照 · 只读') && lastMenu()?.querySelectorAll('.cp-statusRow').length === tools.length + 1 && !lastMenu()?.querySelector('.cp-row'))
+await click(historySeat)
+sessionState = { ...sessionState, subagent: true, inherited: true, profileName: null }
+await click(historySeat)
+check('历史子代理不回落现有档位名', historySeat.querySelector('.cp-seatLabel')?.textContent === '历史 · 继承 · standard' && !lastMenu()?.querySelector('.cp-row'))
+await click(historySeat)
+sessionState = { ok: true, sessionId: SLOT_SESSION_ID, unavailable: true, tools: [], applied: false, profileId: null, blank: false }
+await click(historySeat)
+check('无历史快照不显示虚假计数和选项', historySeat.querySelector('.cp-seatLabel')?.textContent === '无历史快照' && !historySeat.querySelector('.cp-seatCount') && lastMenu()?.textContent.includes('此会话没有历史工具快照') && !lastMenu()?.querySelector('.cp-row, .cp-statusRow'))
+await click(historySeat)
+sessionState = null
+await click(historySeat)
+check('读取错误与无历史区分，不能切档', historySeat.querySelector('.cp-seatLabel')?.textContent === '读取失败' && !historySeat.querySelector('.cp-seatCount') && lastMenu()?.textContent.includes('读取失败，请重新打开') && !lastMenu()?.querySelector('.cp-row, .cp-statusRow'))
+await click(historySeat)
+sessionState = originalStatus
+await click(historySeat)
+check('重试成功恢复实时根会话切档入口', lastMenu()?.querySelectorAll('.cp-row').length === 3)
+await click(historySeat)
 
 // 打开面板即重读:快照里的工具目录是宿主动态生成的,不能停在页面早期那份旧数据上。
 // 给假快照追加一个新注册的 MCP 工具后挂一个新面板,断言它直接出现(不再需要手点「重新读取」)。

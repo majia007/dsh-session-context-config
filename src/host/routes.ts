@@ -1,3 +1,4 @@
+import { createSessionHistory } from './session-history.ts'
 import { CHANNELS, DEFAULT_PROFILES, DEFER, OFF, ON, SEARCH_TOOL_NAME, VERSION, type ContextProfile } from './constants.ts'
 import { createCatalog } from './catalog.ts'
 import { fenceRequest, prepareFence } from './connection-fence.ts'
@@ -24,6 +25,7 @@ const ROUTE_TRANSLATE = '/session-context-config/api/translate'
 
 /** 五条 HTTP 路由 + 快照/预览(面板与 chip 的全部数据源)。 */
 export interface RoutesRuntime {
+  captureChild(agent: AgentLike): void
   snapshot(): Promise<Record<string, unknown>>
   previewFor(agent: AgentLike, profileId: string): Record<string, unknown>
   handleState: RouteHandler
@@ -521,6 +523,66 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
     }
   }
 
+  const history = createSessionHistory()
+
+  // 查询与留档共用实际工具表，不能从根会话当前的档位反推历史状态。
+  function liveStatus(agent: AgentLike, sessionId: string) {
+    const entry = profiles.applied.get(sessionId)
+    // 不回落 lastUsedId:那是「新会话会用的默认档位」,拿它当本会话的档位会把
+    // 「本插件没处理这个会话」显示成一个生效中的档位。applied 才是事实来源。
+    const recorded = kit.isRootAgent(agent) ? store.state.sessions[sessionId] ?? null : null
+    const deferred = entry?.plan?.deferred ?? new Map()
+    const hidden = new Set(entry?.plan?.hidden ?? [])
+    const unmodifiable = entry?.unmodifiable ?? new Set<string>()
+    const toolState = typeof profiles.toolStateMode === 'function' ? profiles.toolStateMode() : undefined
+    const loaded = profiles.loadedNamesOf(agent)
+    const schemas = kit.visibleSchemas(agent).filter((schema) => schema.name !== SEARCH_TOOL_NAME)
+    const tools = schemas.map((schema) => {
+      const reserved = isReservedTool(schema.name)
+      const locked = !reserved && unmodifiable.has(schema.name)
+      return {
+        name: schema.name,
+        group: groupOf(schema.name),
+        server: serverOf(schema.name),
+        // 保留名恒为 on:planFor 不会把它放进 hidden/deferred,面板据此渲染只读行;
+        // 降级路径拦不住的工具同样不参与计划,实际保持开启并只读说明原因。
+        state: reserved || locked ? ON : hidden.has(schema.name) ? OFF : deferred.has(schema.name) ? DEFER : ON,
+        readonly: reserved || locked,
+        ...(locked ? { readonlyReason: toolState?.blockedReason ?? undefined } : {}),
+        loaded: loaded.has(schema.name),
+      }
+    })
+    // 被 restrict 挡掉的名字不在宿主 getAll 的视图里:不补行的话弹层只能报「关闭 0」,
+    // 用户看不出 Chat 这类档位到底关掉了什么(实测症状:「开启 31 · 关闭 0」)。
+    // 名字与分组用 groupOf / serverOf 现算,不需要 schema;tool_search 不列(同上面那条过滤)。
+    const listed = new Set(schemas.map((schema) => schema.name))
+    for (const name of hidden) {
+      if (listed.has(name) || name === SEARCH_TOOL_NAME) continue
+      tools.push({ name, group: groupOf(name), server: serverOf(name), state: OFF, readonly: isReservedTool(name), loaded: false })
+    }
+    return {
+      ok: true,
+      sessionId,
+      subagent: !kit.isRootAgent(agent),
+      inherited: Boolean(entry?.inherited),
+      profileId: entry?.profileId ?? recorded,
+      profileName: entry?.inherited?.effective.name ?? (entry ? profiles.profileById(entry.profileId)?.name ?? null : null),
+      applied: entry !== undefined && entry.profileId !== 'none',
+      blank: kit.isBlank(agent),
+      tools,
+    }
+  }
+
+  function captureChild(agent: AgentLike) {
+    const id = kit.sessionIdOf(agent)
+    if (!id || kit.isRootAgent(agent)) return
+    try {
+      history.save(liveStatus(agent, id))
+    } catch (error) {
+      note('session history', error)
+    }
+  }
+
   const handleSession: RouteHandler = async (request, response) => {
     try {
       if (!guard(request, response)) return
@@ -528,47 +590,10 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
         const url = new URL(request.url ?? '/', 'http://localhost')
         const sessionId = url.searchParams.get('id') ?? ''
         const agent = kit.agentFor(sessionId)
-        if (!agent) return sendJson(response, 404, { ok: false, error: 'session not live' })
-        const entry = profiles.applied.get(sessionId)
-        // 不回落 lastUsedId:那是「新会话会用的默认档位」,拿它当本会话的档位会把
-        // 「本插件没处理这个会话」显示成一个生效中的档位。applied 才是事实来源。
-        const recorded = store.state.sessions[sessionId] ?? null
-        const deferred = entry?.plan?.deferred ?? new Map()
-        const hidden = new Set(entry?.plan?.hidden ?? [])
-        const unmodifiable = entry?.unmodifiable ?? new Set<string>()
-        const toolState = typeof profiles.toolStateMode === 'function' ? profiles.toolStateMode() : undefined
-        const loaded = profiles.loadedNamesOf(agent)
-        const schemas = kit.visibleSchemas(agent).filter((schema) => schema.name !== SEARCH_TOOL_NAME)
-        const tools = schemas.map((schema) => {
-          const reserved = isReservedTool(schema.name)
-          const locked = !reserved && unmodifiable.has(schema.name)
-          return {
-            name: schema.name,
-            group: groupOf(schema.name),
-            server: serverOf(schema.name),
-            // 保留名恒为 on:planFor 不会把它放进 hidden/deferred,面板据此渲染只读行;
-            // 降级路径拦不住的工具同样不参与计划,实际保持开启并只读说明原因。
-            state: reserved || locked ? ON : hidden.has(schema.name) ? OFF : deferred.has(schema.name) ? DEFER : ON,
-            readonly: reserved || locked,
-            ...(locked ? { readonlyReason: toolState?.blockedReason ?? undefined } : {}),
-            loaded: loaded.has(schema.name),
-          }
-        })
-        // 被 restrict 挡掉的名字不在宿主 getAll 的视图里:不补行的话弹层只能报「关闭 0」,
-        // 用户看不出 Chat 这类档位到底关掉了什么(实测症状:「开启 31 · 关闭 0」)。
-        // 名字与分组用 groupOf / serverOf 现算,不需要 schema;tool_search 不列(同上面那条过滤)。
-        const listed = new Set(schemas.map((schema) => schema.name))
-        for (const name of hidden) {
-          if (listed.has(name) || name === SEARCH_TOOL_NAME) continue
-          tools.push({ name, group: groupOf(name), server: serverOf(name), state: OFF, readonly: isReservedTool(name), loaded: false })
-        }
-        return sendJson(response, 200, {
-          ok: true,
-          sessionId,
-          profileId: entry?.profileId ?? recorded,
-          applied: entry !== undefined && entry.profileId !== 'none',
-          blank: kit.isBlank(agent),
-          tools,
+        if (!sessionId) return sendJson(response, 400, { ok: false, error: 'sessionId required' })
+        if (agent) return sendJson(response, 200, liveStatus(agent, sessionId))
+        return sendJson(response, 200, history.read(sessionId) ?? {
+          ok: true, sessionId, unavailable: true, applied: false, blank: false, profileId: null, tools: [],
         })
       }
       if (request.method !== 'POST') return sendJson(response, 405, { ok: false, error: 'method not allowed' })
@@ -585,7 +610,10 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
       const agent = kit.agentFor(sessionId)
       // 子代理的档位由显式指派决定:live 非根会话禁止从面板直切,避免写 sessions/
       // recordLastUsed 污染根路径的默认档位,也避免绕过指派覆盖运行时。
-      if (agent && kit.isRootAgent(agent) === false) {
+      if (!agent && history.read(sessionId)) {
+        return sendJson(response, 409, { ok: false, error: '子代理历史快照只读' })
+      }
+      if (agent && !kit.isRootAgent(agent)) {
         return sendJson(response, 400, { ok: false, error: '子代理会话的档位由显式指派决定，不能直接切换' })
       }
       if (profileId !== 'none' && !profiles.profileById(profileId)) {
@@ -702,7 +730,7 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
     }
   }
 
-  return { snapshot, previewFor, handleState, handleSession, handlePreview, handleAssemble, handleTranslate }
+  return { captureChild, snapshot, previewFor, handleState, handleSession, handlePreview, handleAssemble, handleTranslate }
 }
 
 export const ROUTES = { STATE: ROUTE_STATE, SESSION: ROUTE_SESSION, PREVIEW: ROUTE_PREVIEW, ASSEMBLE: ROUTE_ASSEMBLE, TRANSLATE: ROUTE_TRANSLATE } as const

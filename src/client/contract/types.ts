@@ -69,6 +69,8 @@ export interface Profile {
   dedupeReadInstructions?: boolean
   /** 输出截断后是否自动续轮;缺省 false=宿主原样(停在提示行等人发「继续」)。 */
   autoContinueOnMaxTokens?: boolean
+  /** 子代理是否继承根会话档位。默认关闭，附加规则始终单独跟随。 */
+  inheritSubagents?: boolean
   /**
    * 新发现的注入消息类型默认拦截:缺省 false = 放行。
    * true 时首次见到某个 `source.kind` 就拦下并记一条 `off`,false 则放行并记一条 `on`;
@@ -198,6 +200,14 @@ export interface AskToolStatus {
 
 /** 会话内工具状态(GET /api/session 的返回)。 */
 export interface SessionStatus {
+  /** 会话已结束且没有可展示的历史记录。 */
+  unavailable?: boolean
+  /** 历史快照使用采集时的名称和毫秒时间戳。 */
+  archived?: boolean
+  profileName?: string | null
+  capturedAt?: number
+  subagent?: boolean
+  inherited?: boolean
   ok: boolean
   sessionId: string
   /** 本插件对这个会话的记录(可能是 'none');旧 Host 会回落 lastUsedId。 */

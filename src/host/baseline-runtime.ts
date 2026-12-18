@@ -14,6 +14,7 @@ import { effectiveAssignmentOf, recordedProfileIdOf, validProfileIdOf } from './
  * agent 所属根会话的档位取值。子代理沿 header.parentSession 找根会话,跟随根档位。
  */
 export interface BaselineRuntime {
+  rootProfile(agent: AgentLike): ReturnType<ProfileRuntime['profileById']>
   /** 注册/重注册某个 agent 的七段;重复调用会先撤旧注册。 */
   apply(agent: AgentLike): void
   /** 只撤该 agent 的注册;同 sessionId 已被新 agent 接管时不动。 */
@@ -58,18 +59,20 @@ export function createBaselineRuntime(
   function rootSessionIdOf(agent: AgentLike): string | null {
     let sessionId = kit.sessionIdOf(agent)
     let session = kit.sessionOf(agent)
-    let guard = 0
-    while (
-      session?.header?.origin === 'subagent'
-      && typeof session.header.parentSession === 'string'
-      && session.header.parentSession
-      && guard < 16
-    ) {
-      sessionId = session.header.parentSession
-      session = sessionById(sessionId)
-      guard += 1
+    const seen = new Set<string>()
+    while (session?.header?.origin === 'subagent') {
+      const parent = session.header.parentSession
+      if (typeof parent !== 'string' || !parent || seen.has(parent)) return null
+      seen.add(parent)
+      sessionId = parent
+      session = sessionById(parent) ?? kit.sessionOf(kit.agentFor(parent))
     }
     return sessionId
+  }
+
+  function rootProfile(agent: AgentLike) {
+    const profileId = profileIdForSession(rootSessionIdOf(agent))
+    return profileId ? profiles.profileById(profileId) : null
   }
 
   function baselineFor(agent: AgentLike): BaselineFlags {
@@ -78,6 +81,8 @@ export function createBaselineRuntime(
     if (!kit.isRootAgent(agent)) {
       const sessionId = kit.sessionIdOf(agent)
       if (sessionId) {
+        const inherited = profiles.applied.get(sessionId)?.inherited
+        if (inherited) return inherited.effective.baseline
         // applied 若指向已删档位不能截断回退:先校验 applied,再看有效的显式指派。
         const ownId = validProfileIdOf(store.state.profiles, profiles.applied.get(sessionId)?.profileId)
           ?? effectiveAssignmentOf(store.state, sessionId)
@@ -87,8 +92,7 @@ export function createBaselineRuntime(
         }
       }
     }
-    const profileId = profileIdForSession(rootSessionIdOf(agent))
-    const profile = profileId ? profiles.profileById(profileId) : null
+    const profile = rootProfile(agent)
     return profile?.baseline ?? store.state.baseline
   }
 
@@ -134,5 +138,5 @@ export function createBaselineRuntime(
     for (const sessionId of [...entries.keys()]) disposeEntry(sessionId)
   }
 
-  return { apply, release, baselineFor, dispose }
+  return { apply, release, baselineFor, rootProfile, dispose }
 }

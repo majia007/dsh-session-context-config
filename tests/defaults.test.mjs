@@ -280,3 +280,11 @@ test('默认预设：行为改写开关按档位取值，不统一置否', () =>
   assert.equal(chat.dedupeReadInstructions, false)
   assert.equal(chat.askUserTimeout, undefined)
 })
+
+test('子代理继承只接受显式开启，旧配置与内置预设保持关闭', () => {
+  for (const profile of DEFAULT_PROFILES) assert.equal(profile.inheritSubagents, false)
+  const { profiles } = normalizeState({ version: 4, profiles: [
+    { id: 'old' }, { id: 'bad', inheritSubagents: 'true' }, { id: 'on', inheritSubagents: true },
+  ] })
+  assert.deepEqual(profiles.map(profile => profile.inheritSubagents), [false, false, true])
+})

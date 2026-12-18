@@ -1,3 +1,4 @@
+import { createSessionHistory } from '../src/host/session-history.ts'
 /**
  * 输出截断自动续轮的接线回归:session/event 的 turn/end + agents.get + followup。
  *
@@ -185,4 +186,15 @@ test('续轮消息不进「其他注入消息」清单:归自己的开关管,不
     { role: 'user', source: { kind: 'other-plugin' }, content: [{ type: 'text', text: '别的插件注入' }] },
   ], 'demo')
   assert.deepEqual(injected.list('demo').map((entry) => entry.kind), ['other-plugin'])
+})
+
+test('中止的子代理在 turn/end 留下最后一轮状态，不触发续轮', () => {
+  const t = setup({ autoContinue: true, origin: 'subagent' })
+  try {
+    t.emit('aborted')
+    assert.equal(createSessionHistory().read('s1')?.subagent, true)
+    assert.deepEqual(t.followups, [])
+  } finally {
+    t.cleanup()
+  }
 })
