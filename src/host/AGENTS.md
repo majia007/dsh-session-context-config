@@ -181,10 +181,10 @@
 
 ## 改 Host 的验证流程
 
-1. `pnpm build` → `pnpm exec tsc --noEmit` → `pnpm test`；Host 产物用 `node --check lib/index.js` 抽查。**`applyTo` 是异步的**（预设独占提示词要先干跑一次装配探测再决定接管），调用点必须 `await`——漏了不会报错，只会得到「档位应用了一半」（人设/上下文没落地）；`apply()` 末尾那段重装载补挂是 `void … .catch(note)`，别改成裸调用吞掉异常。
+1. `pnpm build` → `pnpm exec tsc --noEmit` → `pnpm test`（默认门禁层，读 `lib/`；Host 逻辑另跑根文档「测试分层」的对应主题脚本，发版前 `pnpm run test:all`）；Host 产物用 `node --check lib/index.js` 抽查。**`applyTo` 是异步的**（预设独占提示词要先干跑一次装配探测再决定接管），调用点必须 `await`——漏了不会报错，只会得到「档位应用了一半」（人设/上下文没落地）；`apply()` 末尾那段重装载补挂是 `void … .catch(note)`，别改成裸调用吞掉异常。
 2. Host 代码不走自动热更（根文档的热重载口径）：`plugin_manager` 的 `set_plugin` 对 `include:session-context-config` 关→开，返回 `application: applied` 即新 Host 已加载。
 3. 行为验收以会话记录为准（根文档「排查会话记录」）：看 `request/header` 的 tools 数、user 消息的 `source.kind` 与顺序、system 文本长度。
-4. 单元测试直读 `src`，不需要先 build；smoke/harness 读 `lib/`，必须先 build。
+4. 主题脚本直读 `src`，不需要先 build；默认层（`pnpm test`）与 `test:all` 含 harness 与门禁文件、读 `lib/`，必须先 build；smoke 同样读 `lib/`。
 
 ## 本文档维护
 
