@@ -44,8 +44,14 @@ pnpm install && pnpm build
 node --check lib/index.js && node --check lib/client.js
 pnpm exec tsc --noEmit
 
-# 单元测试（直读 src；宿主侧装配与解析、附加规则快照、客户端纯函数）
+# 默认门禁层：harness（物化 lib/client.js 的 apply）+ tests/shared-vendored.test.mjs（读 lib/，跑前先 build）
 pnpm test
+
+# 模块层：直读 src（不跑 harness、不读 lib/，无需先 build），改哪个主题跑哪个
+pnpm run test:tools / test:profiles / test:sections / test:channels / test:behaviors / test:baseline / test:client
+
+# 全量（发版前）：harness + tests/**
+pnpm run test:all
 
 # 逻辑/DOM 冒烟：happy-dom 里装一遍 lib/client.js，喂假快照渲染面板与两个 chip 并点击
 node scripts/smoke.mjs
@@ -56,7 +62,9 @@ node scripts/harness.mjs
 
 `scripts/smoke.mjs` 的依赖（react/react-dom/happy-dom）来自本项目 devDependencies；它断言：触发器是 seat 结构、菜单行带 `aria-checked`、只有选中行有勾、会话头部菜单含状态块与确认块。CSS Modules 类名编译后带 `cp-` 前缀（确定性，见 `build/preset.mjs`），smoke 的类选择器与真机一致。**happy-dom 的 `window`/`document` 必须在 `require('react-dom')` 之前装成全局**：React 在模块初始化时用 `canUseDOM` 决定 `input` 事件走原生还是 IE9 polyfill，装晚了受控输入框的 `input` 事件不触发 `onChange`，模拟输入会静默不生效（断言看着绿，实际没驱动组件）。
 
-输出收敛：`pnpm build`（tsdown `--logLevel warn`，干净构建零输出、警告与错误照常）与 `pnpm test`（安静 reporter，只打失败明细 + 一行汇总）默认安静；完整日志用 `pnpm run build:verbose` / `pnpm run test:verbose`。
+输出收敛：`pnpm build`（tsdown `--logLevel warn`，干净构建零输出、警告与错误照常）与 `pnpm test`（安静 reporter，只打失败明细 + 一行汇总）默认安静；完整日志用 `pnpm run build:verbose` / `pnpm run test:verbose`（`test:verbose` 是默认门禁层的 verbose 版，全量 verbose 用 `test:all:verbose`）。
+
+**测试分层**：默认 `pnpm test` 只跑门禁层——`scripts/harness.mjs`（按 loader 方式加载 `lib/client.js` 物化 apply）+ `tests/shared-vendored.test.mjs`（vendored 哈希、CSS 变量前缀与产物名字的门禁，读 `lib/`），跑前先 `pnpm build`；模块逻辑测试不进默认层，开发期改哪个主题跑哪个主题脚本，发版前用 `pnpm run test:all` 全量兜底（harness + `tests/**/*.test.mjs`）。主题脚本按各测试文件头注释的被测对象归组：`test:tools`（工具三态判定、延迟占位、执行视图与目录来源）= `host.test.mjs`、`refresh.test.mjs`、`reserved-tools.test.mjs`、`tool-view.test.mjs`、`catalog.test.mjs`、`sources.test.mjs`；`test:profiles`（内置预设、状态迁移、会话套档决策与显式指派服务）= `defaults.test.mjs`、`session-decision.test.mjs`、`sessions.test.mjs`、`profiles-service.test.mjs`、`profiles-apply.test.mjs`；`test:sections`（系统段开关、人设独占接管与快照装配面）= `sections.test.mjs`、`exclusive-prompt.test.mjs`、`routes.test.mjs`；`test:channels`（注入通道过滤、新 kind 默认拦截决策、两类去重与注入清单）= `channels.test.mjs`、`channel-decisions.test.mjs`、`dedupe.test.mjs`、`instructions.test.mjs`、`injected.test.mjs`、`routes.test.mjs`；`test:behaviors`（「DSH 默认行为」改写：ask 接管与截断续轮）= `ask-shadow.test.mjs`、`auto-continue.test.mjs`、`max-tokens-continue.test.mjs`；`test:baseline`（附加规则契约文本与运行时、环境事实）= `baseline.test.mjs`、`baseline-runtime.test.mjs`、`untrusted-files.test.mjs`；`test:client`（面板纯逻辑、渲染跟随与翻译显示，其中 `translations.test.mjs` 是 Host 侧译文运行时）= `diagnostics.test.mjs`、`draft.test.mjs`、`panel-follow.test.mjs`、`prefs.test.mjs`、`sticky.test.mjs`、`tokens.test.mjs`、`tool-translations.test.mjs`、`translations.test.mjs`。跨主题重复列出只有一处：`routes.test.mjs`（快照干跑同时含段/上下文与通道数据）在 `test:sections` 与 `test:channels` 各一份；门禁文件 `shared-vendored.test.mjs` 不归任何主题脚本，只走默认层与 `test:all`。主题脚本直读 `src/`（Node 类型剥离），不跑 harness、不读 `lib/`，无需先 build——已核实除门禁文件外没有测试文件引用 `lib/`。全部脚本的文件并集须恒等于 `tests/**/*.test.mjs`（现 34 份），增删测试文件时同步改对应脚本。
 
 **装到 profile**：`plugin_manager` 的 `install_bundle` 指向本目录。profile 里装成 `link:`，所以改文件即时生效、不需要重装。**client bundle 有自动热更**：桌面 boot 图里有 `@deepseek-ai/dsh-client-hmr`（HMR 事件走 `/plugins/events` SSE），Host 按固定间隔 stat-poll `lib/client.js` 的 mtime/ctime/size，变化即推 `rebuilt` 帧重挂该 entry——`pnpm build` 后约 1s 新前端自动出现，**不需要刷新或重启**（改动期间本插件的主面板会因 entry 重挂而关闭，重新打开即可）。**Host 侧不会自动更新**：Host HMR 的 chokidar watch 忽略 `**/node_modules`，link: 安装的源码目录不被 watch，`lib/index.js` 改动要走下面的 `set_plugin` 关→开或重启。**不要刷新页面**：刷新属未定义行为，会刷崩 DSH（偶尔能加载新 bundle）。崩溃恢复用错误对话框的「重启」（会重新 collect 快照），**不要点「禁用第三方插件、备份 profile patch 并重启」**（会停用全部第三方插件并改写 patch）。同版本重复安装会返回 `already-installed`，要更新得先 `remove_bundle` 再 `install_bundle`（或先改 `package.json` 的 version）。安装结果以返回里的 `application: applied` 为准。
 
@@ -77,7 +85,7 @@ node scripts/harness.mjs
 | `package.json` | bundle 清单；`dsh.client` 段声明客户端注入（sidebar、layout），`exports` 决定宿主能取到哪些子路径；`publishConfig.registry` 钉住发布目标 |
 | `cordis.patch.yml` | 装载入口：只 insert 一行 `session-context-config` |
 | `build/` | 本地构建 preset：复刻官方 client 产物契约（client factory 形态、平台基线 externals、CSS Modules 编译与样式注入）并做基线校验 |
-| `tests/` | 直读 `src` 的单元测试（宿主侧装配与解析、状态迁移、快照形状、客户端纯函数）；回归入口按主题命名（`host` / `sections` / `refresh` / `session-decision` / `dedupe` / `instructions` / `channels` / `ask-shadow` / `diagnostics` 等），清单以 `tests/` 目录为准 |
+| `tests/` | 直读 `src` 的单元测试（宿主侧装配与解析、状态迁移、快照形状、客户端纯函数）；按主题分层（默认门禁层 + 七个主题脚本，映射见上文「测试分层」），文件清单以 `tests/` 目录为准且并集须恒等于 `tests/**/*.test.mjs` |
 | `scripts/smoke.mjs` | 逻辑/DOM 冒烟：happy-dom 里装一遍 `lib/client.js`，喂假快照渲染面板与两个 chip 并点击；覆盖「+ 新建档位」悬停下拉与预设复制、默认行为卡六个开关（含 `ask_user_question` 等待改写行的秒数输入）、附加规则七项与默认行为卡的卡头结构、卡片与工具组卡的折叠态（含本地显示偏好）、「显示自动注入的条目」开关（收起后配套段行消失、草稿不变） |
 | `scripts/gen-known-tools.mjs` | 从 DSH checkout 的 `docs/tool-catalog.md` 生成 `src/host/known-tools.ts`（`DSH_SRC` 可覆盖 checkout 路径） |
 | `scripts/gen-dynamic-tools.mjs` | 从官方工具目录章节 + web-app preset 声明生成 `src/host/dynamic-tools.ts`（按 Agent 放行工具的静态定义与 preset 归属，工具目录补读的兜底；`DSH_SRC` 可覆盖 checkout 路径）。**白名单只收 `AgentToolRegistry` 的那十个工具**，普通工具 preset 枚举本来就有，别扩表 |
@@ -110,10 +118,10 @@ Host 与 Client 的文件级清单在各模块文档的组件锚点表。
 
 | 加什么 | Host | Client | 文档/测试 |
 |---|---|---|---|
-| 档位开关（如六个默认行为开关） | `ContextProfile` 字段 + `DEFAULT_PROFILES` 五个预设 + `normalizeProfile` 默认值 | `contract/types.ts` 的 `Profile` + `allOnProfile` + 对应卡片控件 | README 的档位字段说明 + `tests/defaults.test.mjs` |
+| 档位开关（如六个默认行为开关） | `ContextProfile` 字段 + `DEFAULT_PROFILES` 六个预设 + `normalizeProfile` 默认值 | `contract/types.ts` 的 `Profile` + `allOnProfile` + 对应卡片控件 | README 的档位字段说明 + `tests/defaults.test.mjs` |
 | 运行时上下文 | `CONTEXT_ORDER_NAMES`/`CONTEXT_ORDER_FALLBACK` 常量 + 关闭时的同名空影子与 assemble 过滤 | `CONTEXT_SWITCHES` 的中文名/说明 | — |
 | 系统段 | 无需登记（自动发现）；受保护段走专用开关；配套段（`tool:*` / `mcp:<server>` 及 `COMPANION_SECTION_MEMBERS` 里的段）强绑定来源状态，自动隐藏、不单独配置。**关段是「撤回」（保留条目、`text` 置空），不是从装配里删掉**——宿主把省略读作维持原状，删了撤不回已提交的段（见 Host 文档的坑）。新增「段名不带工具名」的配套段要登记进 `tool-guides.ts` 的成员表（漏登记由段来源检测与 `pnpm scan-sections` 提示） | 需要在面板命名时补 `SECTION_OPTIONS` 并标 `companion`（配套段列成只读行 + 绑定明细） | `tests/host.test.mjs` 的成员表、成员展开与名字口径用例；`tests/sections.test.mjs` 的撤回语义用例 |
-| 工具/组归类 | `constants.ts` 组表 + `known-tools.ts` / `dynamic-tools.ts`（宿主升级后重跑 `pnpm gen-known-tools` 与 `pnpm gen-dynamic-tools`） | `translations.ts` 中文说明 | `tests/defaults.test.mjs` 的组快照 |
+| 工具/组归类 | `constants.ts` 组表 + `known-tools.ts` / `dynamic-tools.ts` + `cua-tools.ts`（CUA 静态定义；宿主升级后重跑 `pnpm gen-known-tools` 与 `pnpm gen-dynamic-tools`） | `translations.ts` 中文说明 | `tests/defaults.test.mjs` 的组快照、`tests/catalog.test.mjs` 的 CUA 静态补行 |
 | 注入消息来源 | 自动发现（`injected.ts`）；无需登记 | 面板按 kind 自动补行 | — |
 
 新增/修改面板视觉一律按 Client 文档的「添加或修改 UI 的标准流程」。
@@ -181,5 +189,5 @@ Host 与 Client 的文件级清单在各模块文档的组件锚点表。
 | 改控件几何 / 菜单结构 / 槽位用法 | 要 | `docs/dsh-web-ui.md`（权威源在根 `_docs/`，先改根再同步回本地副本） |
 | 新增/删除/改名文档（模块或 docs） | 要 | 根「模块索引」与「文档目录」双向改，grep 清死指针 |
 | 读到文档与代码矛盾 | 要 | 当场以代码为准修正，两侧同修 |
-| DSH 升级 | 要 | 先按 `docs/design-principles.md` 的复核清单逐条判定「要不要跟、怎么跟」，再按判定结果复核机制类断言（基线 0.3.0-rc.1）、同步本插件文档与 `docs/dsh-web-ui.md` |
+| DSH 升级 | 要 | 先按 `docs/design-principles.md` 的复核清单逐条判定「要不要跟、怎么跟」，再按判定结果复核机制类断言（基线 0.3.0-rc.4）、同步本插件文档与 `docs/dsh-web-ui.md` |
 | 拿不准 | 先核实再定 | 查代码 / DSH 源码 / 问用户；核实后仍无依据才不记 |

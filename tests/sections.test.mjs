@@ -105,7 +105,7 @@ test('v2 状态迁移:mode 映射 override,sections 默认空,inCompletePrompt �
     { prefix: { enabled: true, override: true, text: 'z' }, suffix: emptySlot() },
   ])
   assert.deepEqual(migrated.profiles.map((profile) => profile.sections), [{}, {}, {}])
-  assert.equal(migrated.version, 5)
+  assert.equal(migrated.version, 6)
   assert.deepEqual(migrated.assignments, {}, '旧状态只补空指派表,不改档位值')
   assert.equal(Object.hasOwn(migrated.baseline, 'inCompletePrompt'), false)
 })
@@ -129,7 +129,7 @@ test('v3 状态只保留普通段的 sections=false;工具引导段、MCP 服务
   assert.deepEqual(current.profiles[0].sections, { 'harness:source': false })
 })
 
-test('v3 → v5:只做结构迁移,任何档位的值都不替换', () => {
+test('v3 → v6:只做结构迁移,任何档位的值都不替换', () => {
   const state = normalizeState({
     version: 3,
     lastUsedId: 'custom-1',
@@ -143,7 +143,7 @@ test('v3 → v5:只做结构迁移,任何档位的值都不替换', () => {
     sessions: { s1: 'custom-1' },
     baseline: { contract: false },
   })
-  assert.equal(state.version, 5)
+  assert.equal(state.version, 6)
   assert.deepEqual(state.assignments, {})
   assert.deepEqual(state.profiles.map((profile) => profile.id), ['full', 'lean', 'minimal', 'chat', 'custom-1'])
   // 迁移只做字段/版本结构转换:名称、组、提示词都保持用户原值。
@@ -300,7 +300,7 @@ test('Chat 档位：已知段与配套段的正文全部撤回，已知上下文
     'harness:identity', 'subagent-roles:catalog', 'context:file-reference',
     'ui:deliverable-file-references', 'harness:source', 'app:web-surface',
     'plan:policy', 'plan:status', 'tools:ptc-only', 'tools:sdk', 'team:policy',
-    'browser-use:stagehand-native', 'computer-use:cua-driver-native', 'mcp-resource-servers',
+    'browser-use:stagehand-native', 'computer-use:cua-driver-native', 'computer-use:dsh-cua', 'mcp-resource-servers',
     'tool:read', 'mcp:demo',
   ]
   const contextNames = [
@@ -371,6 +371,8 @@ test('present 关闭时：交付物段保留但换成只讲链接格式的正文
 })
 
 test('Windows 路径说明：仅 win32 追加，子开关关不追加，基线对不上不追加，不重复叠加', () => {
+  // 示例带行号且行号在尖括号内：盘符前不得多前导斜杠，:20 也不能写在外面。
+  assert.match(WINDOWS_PATH_NOTE, /\[file\.tsx\]\(<D:.*file\.tsx:20>\)/)
   const hostText = 'Prefer showing the primary results within your final response alongside a brief explanation. Do not call present just to list edited source files.'
   const assembly = (text) => ({ sections: [{ name: 'ui:deliverable-file-references', text }] })
   // win32 + 开:present 开分支在原文末尾追加一句,其余不动。

@@ -307,7 +307,7 @@ function normalizeAssignments(input: unknown, profiles: ContextProfile[]): Recor
   return out
 }
 
-function normalizeProfile(raw: unknown, index: number, legacyEnvironmentFactsOff: boolean, legacyBaseline: BaselineFlags): ContextProfile {
+function normalizeProfile(raw: unknown, index: number, legacyEnvironmentFactsOff: boolean, legacyBaseline: BaselineFlags, legacyBeforeCuaGroup: boolean): ContextProfile {
   const record = (raw ?? {}) as {
     id?: unknown
     name?: unknown
@@ -400,6 +400,13 @@ function normalizeProfile(raw: unknown, index: number, legacyEnvironmentFactsOff
   // tool_search 由 planFor 自动管理,旧状态里的键读入即剪掉,面板与装配都不再看到它。
   const tools = normalizeToolStates(record?.tools, TOOL_STATES)
   delete tools[SEARCH_TOOL_NAME]
+  const groups = normalizeGroupStates(record?.groups)
+  if (legacyBeforeCuaGroup && groups.cua === undefined) {
+    // v6 从 other 拆出 cua 组：旧模型里 cua / cua_run_code 都跟随 other 组，
+    // 按旧 other 状态生成 cua 组状态（on 不落盘），旧档位里两套工具的实际终态不变。
+    const legacyOther = groups.other
+    if (legacyOther !== undefined) groups.cua = legacyOther
+  }
   return {
     id,
     name: typeof record?.name === 'string' && record.name.trim() ? record.name.trim().slice(0, 60) : id,
@@ -430,7 +437,7 @@ function normalizeProfile(raw: unknown, index: number, legacyEnvironmentFactsOff
     ...(record?.askUserTimeoutMode === 'auto'
       ? { askUserTimeoutMode: 'auto' as const }
       : record?.askUserTimeoutMode === 'pending' ? { askUserTimeoutMode: 'pending' as const } : {}),
-    groups: normalizeGroupStates(record?.groups),
+    groups,
     servers: normalizeGroupStates(record?.servers),
     tools,
     summaries: normalizeSummaries(record?.summaries),
@@ -441,13 +448,13 @@ function normalizeProfile(raw: unknown, index: number, legacyEnvironmentFactsOff
   }
 }
 
-/** 可读的状态版本:v2/v3/v4 为旧结构(迁移到当前版本),v5 为当前版本。 */
-const SUPPORTED_STATE_VERSIONS: ReadonlySet<unknown> = new Set<unknown>([2, 3, 4, VERSION])
+/** 可读的状态版本:v2/v3/v4/v5 为旧结构(迁移到当前版本),v6 为当前版本。 */
+const SUPPORTED_STATE_VERSIONS: ReadonlySet<unknown> = new Set<unknown>([2, 3, 4, 5, VERSION])
 
 /**
- * 版本 2/3/4/5 可读:旧版本只做**结构迁移**——2 的 prompt.mode/complete 语义、
- * 旧 contexts 字段、缺失的新字段与状态版本;所有档位的值(名称/组/提示词/开关)
- * 原样保留。`DEFAULT_PROFILES` 只用于首次安装,不参与旧状态加载或替换。
+ * 版本 2/3/4/5/6 可读:旧版本只做**结构迁移**——2 的 prompt.mode/complete 语义、
+ * 旧 contexts 字段、v5 补空 assignments、v6 从 other 拆出 cua 组状态、缺失的新字段与状态版本;
+ * 所有档位的值(名称/组/提示词/开关)原样保留。`DEFAULT_PROFILES` 只用于首次安装,不参与旧状态加载或替换。
  */
 export function normalizeState(raw: unknown): PluginState {
   const base = defaultState()
@@ -459,8 +466,9 @@ export function normalizeState(raw: unknown): PluginState {
   const normalizedBaseline = normalizeBaseline(rawBaseline)
   const legacyEnvironmentFactsOff = (rawBaseline as { environmentFacts?: unknown } | undefined)?.environmentFacts === false
   const rawProfiles = record.profiles as unknown[]
+  const legacyBeforeCuaGroup = record.version !== VERSION
   const profiles = Array.isArray(rawProfiles) && rawProfiles.length > 0
-    ? rawProfiles.map((profile, index) => normalizeProfile(profile, index, legacyEnvironmentFactsOff, normalizedBaseline))
+    ? rawProfiles.map((profile, index) => normalizeProfile(profile, index, legacyEnvironmentFactsOff, normalizedBaseline, legacyBeforeCuaGroup))
     : base.profiles
   const seen = new Set<string>()
   const unique = profiles.filter((profile) => {

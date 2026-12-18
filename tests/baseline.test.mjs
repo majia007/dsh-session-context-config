@@ -59,12 +59,14 @@ test('显式勾开才注入：全关时六段固定文本都为空', () => {
   }
 })
 
-test('契约覆盖六条要求，且不含本机路径或用户名', () => {
+test('契约覆盖实证、指令遵循、修改授权、交付自查、如实汇报等硬规则，且不含本机路径或用户名', () => {
   const contract = BASELINE_TEXT.contract
-  assert.match(contract, /不可逆或对外可见/)
+  assert.match(contract, /未知即实证，严禁猜测/)
+  assert.match(contract, /指令逐项执行/)
+  assert.match(contract, /修改需明确授权/)
+  assert.match(contract, /动手前先读约束/)
+  assert.match(contract, /交付即自查/)
   assert.match(contract, /如实汇报/)
-  assert.match(contract, /信息足够就行动/)
-  assert.match(contract, /跟随周边代码/)
   assert.match(contract, /刚写完或刚改过的文件不回读/)
   assert.match(contract, /<system-reminder>/)
   assert.doesNotMatch(contract, /[A-Za-z]:\\|\/Users\/|\/home\//)
@@ -89,21 +91,24 @@ test('卡片回执只限制成功回执，失败仍要细节', () => {
   assert.match(BASELINE_TEXT.cardReceipt, /失败细节不受此限/)
 })
 
-test('请求纪律：先定性 / 按类型 / 拿到即答 / 禁止拖延 / 两种例外 / 延伸后置，并声明为「信息足够就行动」的分则', () => {
+test('请求纪律：先定性 / 按类型 / 拿到即答 / 禁止拖延 / 仅两种例外 / 疑问不代改 / 延伸后置', () => {
   const text = BASELINE_TEXT.requestDiscipline
   assert.match(text, /^## 请求纪律\n\n/)
   assert.match(text, /分则（更严）/)
-  for (const keyword of ['先定性', '按类型动手', '拿到即答', '禁止拖延理由', '仅两种例外', '延伸后置']) {
+  for (const keyword of ['先定性', '按类型动手', '拿到即答', '禁止拖延理由', '仅两种例外', '疑问不代改', '延伸后置']) {
     assert.ok(text.includes(keyword), `请求纪律缺少「${keyword}」`)
   }
 })
 
-test('工具与输出纪律：工具批次 / 不重读 / 实证 / 汇报 / 语言五条', () => {
+test('工具与输出纪律：工具批次 / 不重读 / 参数与命令 / 实证 / 汇报与输出 / 排查与子代理 / Git', () => {
   const text = BASELINE_TEXT.toolOutputDiscipline
   assert.match(text, /^## 工具与输出纪律\n\n/)
-  for (const keyword of ['工具批次', '不重读', '实证', '汇报', '语言']) {
+  for (const keyword of ['工具批次', '不重读', '参数与命令', '实证', '汇报与输出', '排查、边界与子代理', 'Git']) {
     assert.ok(text.includes(keyword), `工具与输出纪律缺少「${keyword}」`)
   }
+  assert.match(text, /\$env:TEMP/)
+  assert.ok(text.includes('`C:\\Temp`'), '保留完整 Windows 临时路径示例')
+  assert.match(text, /git push/)
 })
 
 test('每段正文的 H2 由面板 label 派生，两处标题不会漂', () => {

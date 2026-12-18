@@ -61,6 +61,9 @@ export const COMPANION_SECTION_MEMBERS: Record<string, string[]> = {
   'subagent-roles:catalog': ['subagent', 'subagent_fork'],
   // 工具名按浏览器方法动态生成（stagehand_<method>），只能按前缀匹配。
   'browser-use:stagehand-native': ['stagehand_*'],
+  // 两个 CUA 引导段分属内置 dsh-cua 与 experimental cua-driver-native；成员都落 cua 组，
+  // 组级开关关闭时两套工具名同时为 OFF，任一引导段都不会残留。
+  'computer-use:dsh-cua': ['cua', 'cua_run_code'],
   'computer-use:cua-driver-native': ['cua', 'cua_run_code'],
   // PTC：run_code 是程序入口；正文由「本步是否声明 PTC 根」决定，与 run_code 可见性同源。
   'tools:ptc-only': ['run_code'],

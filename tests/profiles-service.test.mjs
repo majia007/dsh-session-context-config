@@ -35,7 +35,7 @@ async function waitFor(check, ms = 4000) {
 function withHome(config, run) {
   const home = mkdtempSync(join(tmpdir(), 'scc-profiles-service-'))
   writeFileSync(join(home, 'session-context-config.json'), JSON.stringify({
-    version: 5,
+    version: 6,
     lastUsedId: config.lastUsedId ?? 'none',
     lastUsedByWorkspace: config.lastUsedByWorkspace ?? {},
     profiles: config.profiles,
@@ -391,30 +391,55 @@ test('assign 拒绝 live 根会话且不写指派;冷会话仍可预指派', asy
   })
 })
 
-test('状态归一化:v2/v3/v4/v5 可读,输出 version 5 与 assignments;旧状态不改档位值', () => {
-  assert.equal(VERSION, 5)
+test('状态归一化:v2/v3/v4/v5/v6 可读,输出 version 6 与 assignments;旧状态不改档位值', () => {
+  assert.equal(VERSION, 6)
   assert.deepEqual(defaultState().assignments, {})
-  for (const version of [2, 3, 4]) {
+  for (const version of [2, 3, 4, 5]) {
     const state = normalizeState({
       version,
       profiles: [{ id: 'mine', name: '我的档位', groups: { read: 'off' }, prompt: { enabled: true, override: true, text: '原样保留' } }],
       sessions: { s1: 'mine' },
     })
-    assert.equal(state.version, 5, `version ${version} 迁移后为 5`)
+    assert.equal(state.version, 6, `version ${version} 迁移后为 6`)
     assert.deepEqual(state.assignments, {}, '旧状态只补空指派表')
     assert.equal(state.profiles[0].name, '我的档位', '迁移不替换档位值')
     assert.deepEqual(state.profiles[0].groups, { read: 'off' })
     assert.equal(state.profiles[0].prompt.prefix.text, '原样保留')
     assert.equal(state.sessions.s1, 'mine')
   }
-  // v5 的显式指派原样读入。
+  // v6 的显式指派原样读入。
   const current = normalizeState({
-    version: 5,
+    version: 6,
     profiles: [{ id: 'sub-prof', name: '子代理档位' }],
     assignments: { 'sub-1': 'sub-prof' },
   })
   assert.deepEqual(current.assignments, { 'sub-1': 'sub-prof' })
-  assert.equal(current.version, 5)
+  assert.equal(current.version, 6)
+})
+
+test('状态归一化:v5→v6 从 other 拆出 cua 组,旧终态保留且不覆盖已有 cua 状态', () => {
+  const old = normalizeState({
+    version: 5,
+    profiles: [
+      { id: 'off', groups: { other: 'off' }, tools: { cua_run_code: 'off' } },
+      { id: 'defer', groups: { other: 'defer', mcp: 'off' } },
+      { id: 'on', groups: {} },
+      { id: 'custom', groups: { other: 'off', cua: 'defer' } },
+    ],
+  })
+  assert.equal(old.version, 6)
+  // 旧档位里 cua / cua_run_code 跟随 other 组；拆组后 cua 取旧 other 的状态，工具级覆盖原样保留。
+  assert.deepEqual(old.profiles[0].groups, { other: 'off', cua: 'off' })
+  assert.deepEqual(old.profiles[0].tools, { cua_run_code: 'off' })
+  assert.deepEqual(old.profiles[1].groups, { other: 'defer', mcp: 'off', cua: 'defer' })
+  assert.deepEqual(old.profiles[2].groups, {})
+  assert.deepEqual(old.profiles[3].groups, { other: 'off', cua: 'defer' })
+  // v6 已存在的 cua 组不再从 other 回填（new state 里 on 不落盘，缺省即默认）。
+  const current = normalizeState({
+    version: 6,
+    profiles: [{ id: 'x', groups: { other: 'off' } }],
+  })
+  assert.deepEqual(current.profiles[0].groups, { other: 'off' })
 })
 
 test('状态归一化:非法 assignments 条目丢弃,LRU 有界 500 条(最近写入在尾、淘汰最旧)', () => {

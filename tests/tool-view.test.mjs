@@ -558,12 +558,13 @@ test('宿主视图下的延迟 ask 仍合并等待改写并保留 timeout 声明
 })
 
 test('降级时拦不住的工具:配套段按开启判定,面板也按开启统计', () => {
-  const profile = { groups: { other: 'off' }, servers: {}, tools: {} }
-  // 无降级信息时,other 组关闭会把 cua_run_code 判成关闭,连带撤回它的配套段。
+  const profile = { groups: { cua: 'off' }, servers: {}, tools: {} }
+  // 无降级信息时,cua 组关闭会把 cua / cua_run_code 都判成关闭,连带撤回它的配套段。
   assert.equal(hiddenCompanionSection(profile, 'computer-use:cua-driver-native'), true)
+  assert.equal(hiddenCompanionSection(profile, 'computer-use:dsh-cua'), true)
   // 降级路径把拦不住的 cua_run_code 记进 blocked:它实际仍注入,配套段不能撤回。
   assert.equal(hiddenCompanionSection(profile, 'computer-use:cua-driver-native', { blocked: new Set(['cua_run_code']) }), false)
   // 客户端统计同样按 readonly 恒为开启,与 Host 计划口径一致。
-  assert.equal(effective(profile, { name: 'cua_run_code', group: 'other', readonly: true }), 'on')
-  assert.equal(effective(profile, { name: 'cua_run_code', group: 'other' }), 'off')
+  assert.equal(effective(profile, { name: 'cua_run_code', group: 'cua', readonly: true }), 'on')
+  assert.equal(effective(profile, { name: 'cua_run_code', group: 'cua' }), 'off')
 })

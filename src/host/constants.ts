@@ -6,8 +6,11 @@
  */
 import { BASELINE_DEFAULTS, type BaselineFlags } from '../baseline.ts'
 
-/** 状态文件版本:v5 新增显式指派表 `assignments`(见 host/state.ts)。 */
-export const VERSION = 5
+/**
+ * 状态文件版本:v5 新增显式指派表 `assignments`;v6 从 `other` 组拆出 `cua` 组
+ * (旧档位的 `other` 状态迁到 `cua`,见 host/state.ts)。
+ */
+export const VERSION = 6
 
 export const ON = 'on'
 export const DEFER = 'defer'
@@ -153,9 +156,11 @@ export const GROUPS: ReadonlyArray<{ id: string; title: string; test: (name: str
   { id: 'platform', title: '平台', test: (n) => /^(load_workspace_dependencies|working_directory|lsp)/.test(n) },
   // 插件开发/宿主诊断:非常用,完整档延迟,精简与极简隐藏。
   { id: 'devtools', title: '插件开发', test: (n) => /^(plugin_manager|cordis_)/.test(n) },
-  // PTC 的程序入口(run_code / cua_run_code)不单独成组:PTC 是「批量执行方式」而不是功能。
-  // 按功能归组——run_code 没有独立功能、随 other;cua_run_code 与 cua 同属 Computer Use,
-  // 也落 other。为执行方式建组会让「关 PTC」连带关掉同组的功能工具。
+  // Computer Use 单独成组:cua 只注册给 ptc 预设(原始工具),其余预设注册程序入口
+  // cua_run_code;两套名字同组同终态,组开关跨预设统一管理,不再随 other 的疏密切换。
+  { id: 'cua', title: 'Computer Use', test: (n) => n === 'cua' || n === 'cua_run_code' },
+  // PTC 的 run_code 是批量执行方式而不是功能:没有独立功能、随 other。
+  // 为执行方式建组会让「关 PTC」连带关掉同组的功能工具。
   { id: 'other', title: '其他', test: () => true },
 ]
 
@@ -260,36 +265,54 @@ function closedSlot(): PersonaSlot {
 }
 
 /**
- * 极简档位的部署人设文案。它是插件通用预设的一部分,不是用户当前配置;
- * 旧 v2/v3 状态迁移不会把它注入用户档位。
+ * 通用预设共用的关闭项:harness 源码路径与 Web 表面说明在所有档位都关闭。
+ * 预设不是用户当前配置的副本,也不参与旧状态迁移:首次安装由 defaultState 克隆,
+ * 新建下拉经 /api/state 的 defaults 取用并复制成 custom-*。
  */
-export const MINIMAL_PROMPT =
-  '你是一个精简的编码代理。只做用户明确要求的事：先读后改，改动最小，不要扩展范围。\n' +
-  '回复用中文，先说结论，不重复用户已知的信息。遇到不确定的取舍就问一句。'
-
-/**
- * 精简档位(极简 / Lite / Zen)关掉的上下文:可选上下文里保留 `sandbox:policy` 与
- * `approval:policy`。
- *
- * 这两段在完全权限下也不是空文本——沙箱段说明「文件系统不限制修改」,审批段说明
- * 「需要审批的动作会被自动拒绝、别请求升级」;两段合计约 100 token,却是模型判断
- * 边界与要不要重试的唯一来源。子代理深度、环境事实、源码/Web 段与本档位无关,
- * 连同身份段一并关掉。
- */
-const OFF_SLIM_CONTEXTS: Record<string, boolean> = {
-  'tool:subagent:depth': false,
-  'tool:subagent_fork:depth': false,
-  [ENVIRONMENT_CONTEXT]: false,
+const BASE_CONTEXT_OFF: Record<string, boolean> = {
   'harness:source': false,
   'app:web-surface': false,
+}
+
+/** Balanced / Lite 比完整风格三档多关掉的上下文:子代理身份与委派深度(协作与编排已关)。 */
+const SLIM_CONTEXT_OFF: Record<string, boolean> = {
+  ...BASE_CONTEXT_OFF,
+  'tool:subagent:depth': false,
+  'tool:subagent_fork:depth': false,
   [SUBAGENT_IDENTITY_CONTEXT]: false,
 }
 
 /**
- * 全部档位的默认附加规则:关闭,自定义文本为空。
+ * Zen 关掉的上下文:再关环境事实(platform / shell / git 可经命令行获取,不是所有任务必需)
+ * 与 workspace-mods 注入的扩展上下文;沙箱与审批策略说明保留。
+ */
+const ZEN_CONTEXT_OFF: Record<string, boolean> = {
+  ...SLIM_CONTEXT_OFF,
+  [ENVIRONMENT_CONTEXT]: false,
+  'workspace-sidebar:profiles': false,
+  'workspace-mods:subagent-identity': false,
+  'workspace-mods:subagent-profile': false,
+}
+
+/** 完整风格三档的附加规则:六段全开并附自定义寄语(按用户当前配置同步)。 */
+function fullBaseline(): BaselineFlags {
+  return {
+    contract: true,
+    requestDiscipline: true,
+    toolOutputDiscipline: true,
+    contextBudget: true,
+    cardReceipt: true,
+    untrustedFiles: true,
+    custom: true,
+    customText: '用户爱你, 你也爱用户. 要好好工作哦',
+  }
+}
+
+/**
+ * Lite / Zen / Chat 与新建档位的默认附加规则:六段全关,自定义文本为空。
  *
- * 附加规则是收尾提示,属于用户偏好而不是档位语义:内置模板不替用户开,
- * 想用的档位由用户自己在面板里勾选(保存后落在该档位的 state 里)。
+ * Full / Standard / Balanced 用 fullBaseline() 六段全开并附自定义寄语;
+ * 附加规则仍按档位存 profile.baseline,用户可在面板逐项修改。
  */
 function defaultBaseline(): BaselineFlags {
   return { ...BASELINE_DEFAULTS, customText: '' }
@@ -335,97 +358,24 @@ export const LITE_PROMPT = [
 export const DEFAULT_PROFILES: ContextProfile[] = [
   {
     id: 'full',
-    name: '完整',
-    description: '全部能力开启；编排、目标、调度、插件开发、MCP 与第三方工具延迟加载。',
+    name: 'Full',
+    description: '常用读写、搜索、技能入口与平台工具直接加载，其余能力按需延迟；行为增强、附加规则与自定义寄语全开。',
     prompt: { prefix: emptySlot(), suffix: emptySlot() },
-    contexts: {},
-    sections: {},
-    baseline: defaultBaseline(),
-    channels: {},
-    injectDuplicateSkills: true,
-    injectedFirst: false,
-    dedupeSkillToolResults: false,
-    dedupeReadInstructions: false,
-    autoContinueOnMaxTokens: false,
-    inheritSubagents: false,
-    autoBlockNewChannels: false,
-    windowsPathNote: true,
-    groups: { workflow: DEFER, goal: DEFER, schedule: DEFER, mcp: DEFER, devtools: DEFER, other: DEFER },
-    servers: {},
-    tools: {},
-    summaries: {},
-  },
-  {
-    id: 'lean',
-    name: '精简',
-    description: '在完整基础上隐藏编排与计划、调度、目标、插件开发；MCP 与第三方工具保持延迟。',
-    prompt: { prefix: emptySlot(), suffix: emptySlot() },
-    contexts: {},
-    sections: {},
-    baseline: defaultBaseline(),
-    channels: {},
-    injectDuplicateSkills: true,
-    injectedFirst: false,
-    dedupeSkillToolResults: false,
-    dedupeReadInstructions: false,
-    autoContinueOnMaxTokens: false,
-    inheritSubagents: false,
-    autoBlockNewChannels: false,
-    windowsPathNote: true,
-    groups: { workflow: OFF, goal: OFF, schedule: OFF, mcp: DEFER, devtools: OFF, other: DEFER },
-    servers: {},
-    tools: {},
-    summaries: {},
-  },
-  {
-    id: 'minimal',
-    name: '极简',
-    description: '只留读写、搜索、终端与运行目录/依赖路径；交互、技能与网络、协作、编排、目标、调度、MCP、插件开发与第三方工具全部隐藏。',
-    prompt: { prefix: { enabled: true, override: true, text: MINIMAL_PROMPT }, suffix: emptySlot() },
-    contexts: { ...OFF_SLIM_CONTEXTS },
-    // MCP 资源服务器段随三个资源工具的终态自动移除(配套段),不写进 sections。
-    sections: {},
-    baseline: defaultBaseline(),
-    channels: {},
-    injectDuplicateSkills: true,
-    injectedFirst: false,
-    dedupeSkillToolResults: false,
-    dedupeReadInstructions: false,
-    autoContinueOnMaxTokens: false,
-    inheritSubagents: false,
-    autoBlockNewChannels: false,
-    windowsPathNote: true,
-    groups: {
-      interaction: OFF,
-      skill: OFF,
-      delegation: OFF,
-      workflow: OFF,
-      goal: OFF,
-      schedule: OFF,
-      mcp: OFF,
-      devtools: OFF,
-      other: OFF,
+    contexts: { ...BASE_CONTEXT_OFF },
+    sections: { ...BASE_CONTEXT_OFF },
+    baseline: fullBaseline(),
+    channels: {
+      'runtime-context': ON,
+      'skill-catalog': ON,
+      'skill-invocation': ON,
+      'model-selection': ON,
+      'tool-jobs': ON,
+      'subagent-settled': ON,
+      'smcm-command': ON,
+      'smcm-command-args': ON,
+      'agent-message': ON,
+      'ptc-mode': ON,
     },
-    servers: {},
-    tools: {},
-    summaries: {},
-  },
-  {
-    id: 'lite',
-    name: 'Lite',
-    description: '读取/编辑/搜索/命令工具直接可见，加载工作区指令，保留 skill 与交付物工具；MCP 与第三方工具延迟加载。',
-    prompt: { prefix: { enabled: true, override: true, text: LITE_PROMPT }, suffix: closedSlot() },
-    contexts: { ...OFF_SLIM_CONTEXTS },
-    sections: {
-      'harness:identity': false,
-      'context:file-reference': false,
-      'harness:source': false,
-      'app:web-surface': false,
-    },
-    baseline: defaultBaseline(),
-    // 全局指令与项目 AGENTS.md 照常注入，技能目录保留（skill 工具可见）。
-    channels: {},
-    // 用户 `/技能名` 的正文不重复注入：同一份正文在工具结果里已经有了。
     injectDuplicateSkills: false,
     injectedFirst: true,
     dedupeSkillToolResults: true,
@@ -434,120 +384,223 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     inheritSubagents: false,
     autoBlockNewChannels: false,
     windowsPathNote: true,
+    askUserTimeout: -1,
     groups: {
-      files: FORCE,
-      search: OFF,
-      terminal: FORCE,
-      interaction: OFF,
-      skill: OFF,
-      delegation: OFF,
-      workflow: OFF,
-      goal: OFF,
-      schedule: OFF,
+      workflow: DEFER,
+      goal: DEFER,
+      schedule: DEFER,
       mcp: DEFER,
-      platform: OFF,
-      devtools: OFF,
+      devtools: DEFER,
+      delegation: DEFER,
+      interaction: DEFER,
+      terminal: DEFER,
+      cua: DEFER,
       other: DEFER,
     },
-    // 搜索组关闭、只把 grep/glob 用工具级 force 提回：组级 force 会连组内其它搜索
-    // 工具一起放开（装载 session-query 后，五个会话检索工具会跟着注入）。present 属
-    // interaction 组，同样靠工具级 force 保留；ask_user_question / todo_write 有意
-    // 不给——本档位不需要模型反问用户。
-    tools: {
-      skill: FORCE,
-      present: FORCE,
-      grep: FORCE,
-      glob: FORCE,
-    },
     servers: {},
+    tools: { web_search: DEFER, web_fetch: DEFER },
     summaries: {},
   },
   {
-    id: 'zen',
-    name: 'Zen',
-    description: '只留读取/编辑/搜索/命令工具，不注入工作区指令与技能目录，MCP 与第三方工具全部关闭。',
-    prompt: { prefix: { enabled: true, override: true, text: LITE_PROMPT }, suffix: closedSlot() },
-    contexts: { ...OFF_SLIM_CONTEXTS },
-    sections: {
-      'harness:identity': false,
-      'context:file-reference': false,
-      'harness:source': false,
-      'app:web-surface': false,
-      'ui:deliverable-file-references': false,
-      // mcp-resource-servers 随三个资源工具的终态自动移除(配套段),不写进 sections。
-    },
-    baseline: defaultBaseline(),
-    // 裸跑定位：工作区指令（含全局 AGENTS.md）与技能目录都不注入。
-    channels: { workspaceInstructions: OFF, 'skill-catalog': OFF },
-    // 技能工具随组关闭、工作区指令不注入，三个去重开关都没有对象；取值与现况一致。
-    injectDuplicateSkills: true,
+    id: 'standard',
+    name: 'Standard',
+    description: '在 Full 基础上隐藏调度与插件开发，其余同 Full。',
+    prompt: { prefix: emptySlot(), suffix: emptySlot() },
+    contexts: { ...BASE_CONTEXT_OFF },
+    sections: { ...BASE_CONTEXT_OFF },
+    baseline: fullBaseline(),
+    channels: {},
+    injectDuplicateSkills: false,
     injectedFirst: true,
-    dedupeSkillToolResults: false,
+    dedupeSkillToolResults: true,
     dedupeReadInstructions: true,
     autoContinueOnMaxTokens: true,
     inheritSubagents: false,
     autoBlockNewChannels: false,
     windowsPathNote: true,
+    askUserTimeout: -1,
     groups: {
-      files: FORCE,
-      search: OFF,
-      terminal: FORCE,
-      interaction: OFF,
+      workflow: DEFER,
+      goal: DEFER,
+      schedule: OFF,
+      mcp: DEFER,
+      devtools: OFF,
+      delegation: DEFER,
+      interaction: DEFER,
+      terminal: DEFER,
+      cua: DEFER,
+      other: DEFER,
+    },
+    servers: {},
+    tools: { web_search: DEFER, web_fetch: DEFER },
+    summaries: {},
+  },
+  {
+    id: 'balanced',
+    name: 'Balanced',
+    description: '在 Standard 基础上隐藏协作与编排、精简子代理上下文，其余同 Standard。',
+    prompt: { prefix: emptySlot(), suffix: emptySlot() },
+    contexts: { ...SLIM_CONTEXT_OFF },
+    sections: { ...BASE_CONTEXT_OFF },
+    baseline: fullBaseline(),
+    channels: {},
+    injectDuplicateSkills: false,
+    injectedFirst: true,
+    dedupeSkillToolResults: true,
+    dedupeReadInstructions: true,
+    autoContinueOnMaxTokens: true,
+    inheritSubagents: false,
+    autoBlockNewChannels: false,
+    windowsPathNote: true,
+    askUserTimeout: -1,
+    groups: {
+      delegation: OFF,
+      workflow: OFF,
+      goal: DEFER,
+      schedule: OFF,
+      mcp: DEFER,
+      devtools: OFF,
+      interaction: DEFER,
+      terminal: DEFER,
+      cua: DEFER,
+      other: DEFER,
+    },
+    servers: {},
+    tools: { web_search: DEFER, web_fetch: DEFER },
+    summaries: {},
+  },
+  {
+    id: 'lite',
+    name: 'Lite',
+    description: '文件、搜索与 skill 入口直接加载，其余能力按需延迟（含 Web、终端、MCP）；关闭平台、插件开发、调度与协作编排类能力；Lite 人设，附加规则全关。',
+    prompt: { prefix: { enabled: true, override: true, text: LITE_PROMPT }, suffix: closedSlot() },
+    contexts: { ...SLIM_CONTEXT_OFF },
+    sections: { 'harness:identity': false, 'context:file-reference': false, ...BASE_CONTEXT_OFF },
+    baseline: defaultBaseline(),
+    channels: {
+      'runtime-context': ON,
+      'skill-catalog': ON,
+      'workspace-sidebar-instructions': ON,
+      'tool-jobs': ON,
+      'model-selection': ON,
+      'smcm-command-anchors': ON,
+      'smcm-command': ON,
+      'smcm-command-args': ON,
+      'working-directory': ON,
+      'skill-invocation': ON,
+      goal: ON,
+      'tool-goal': ON,
+    },
+    injectDuplicateSkills: false,
+    injectedFirst: true,
+    dedupeSkillToolResults: true,
+    dedupeReadInstructions: true,
+    autoContinueOnMaxTokens: true,
+    inheritSubagents: false,
+    autoBlockNewChannels: false,
+    windowsPathNote: true,
+    askUserTimeout: -1,
+    groups: {
+      delegation: OFF,
+      workflow: OFF,
+      goal: DEFER,
+      schedule: OFF,
+      mcp: DEFER,
+      platform: OFF,
+      devtools: OFF,
+      other: DEFER,
+      skill: DEFER,
+      interaction: DEFER,
+      terminal: DEFER,
+      cua: OFF,
+    },
+    servers: {},
+    tools: { web_search: DEFER, web_fetch: DEFER, skill: FORCE, create_goal: OFF, todo_write: OFF },
+    summaries: {},
+  },
+  {
+    id: 'zen',
+    name: 'Zen',
+    description: '仅文件与搜索直接加载，终端、交互与目标按需延迟；其余工具关闭，不注入可经命令行获取的环境信息；保留文件链接格式说明并默认拦截新注入类型；Lite 人设，附加规则全关。',
+    prompt: { prefix: { enabled: true, override: true, text: LITE_PROMPT }, suffix: closedSlot() },
+    contexts: { ...ZEN_CONTEXT_OFF },
+    sections: { 'harness:identity': false, 'context:file-reference': false, ...BASE_CONTEXT_OFF },
+    baseline: defaultBaseline(),
+    channels: {
+      workspaceInstructions: OFF,
+      'runtime-context': ON,
+      'skill-catalog': OFF,
+      'smcm-command': ON,
+      'smcm-command-args': ON,
+      'tool-jobs': ON,
+      'model-selection': ON,
+      'skill-invocation': ON,
+      goal: ON,
+      'working-directory': ON,
+      'tool-goal': ON,
+      'smcm-command-anchors': ON,
+      'workspace-sidebar-instructions': OFF,
+    },
+    injectDuplicateSkills: false,
+    injectedFirst: true,
+    dedupeSkillToolResults: true,
+    dedupeReadInstructions: true,
+    autoContinueOnMaxTokens: true,
+    inheritSubagents: false,
+    autoBlockNewChannels: true,
+    windowsPathNote: true,
+    askUserTimeout: -1,
+    groups: {
+      interaction: DEFER,
       skill: OFF,
       delegation: OFF,
       workflow: OFF,
-      goal: OFF,
+      goal: DEFER,
       schedule: OFF,
       mcp: OFF,
       platform: OFF,
       devtools: OFF,
       other: OFF,
-    },
-    // MCP 与第三方全关 → 没有延迟工具，planFor 连 tool_search 一起隐藏。
-    tools: {
-      grep: FORCE,
-      glob: FORCE,
+      terminal: DEFER,
+      cua: OFF,
     },
     servers: {},
+    tools: { create_goal: OFF, todo_write: OFF },
     summaries: {},
   },
   {
     id: 'chat',
     name: 'Chat',
-    description: '仅聊天',
+    description: '关闭全部工具与注入（宿主保留的 run_code 入口除外），关闭人设与附加规则，默认拦截新注入类型。',
     prompt: { prefix: closedSlot(), suffix: closedSlot() },
     contexts: {
       'sandbox:policy': false,
       'approval:policy': false,
-      'tool:subagent:depth': false,
-      'tool:subagent_fork:depth': false,
-      'session-context-config:environment': false,
-      'harness:source': false,
-      'app:web-surface': false,
-      'working-directory:current': false,
-      'subagent:identity': false,
+      ...ZEN_CONTEXT_OFF,
+      [WORKING_DIRECTORY_CONTEXT]: false,
     },
-    // 裸跑定位：工作区指令（含全局 AGENTS.md）、技能目录与时间采样都不注入。
-    channels: { workspaceInstructions: OFF, timeContext: OFF, 'skill-catalog': OFF },
+    sections: {
+      'harness:identity': false,
+      'context:file-reference': false,
+      ...BASE_CONTEXT_OFF,
+      'ui:deliverable-file-references': false,
+    },
+    baseline: defaultBaseline(),
+    channels: {
+      workspaceInstructions: OFF,
+      timeContext: OFF,
+      'runtime-context': OFF,
+      'skill-catalog': OFF,
+      'model-selection': OFF,
+    },
     injectDuplicateSkills: true,
     injectedFirst: false,
     dedupeSkillToolResults: false,
     dedupeReadInstructions: false,
     autoContinueOnMaxTokens: false,
     inheritSubagents: false,
-    autoBlockNewChannels: false,
+    autoBlockNewChannels: true,
     windowsPathNote: true,
-    sections: {
-      'harness:source': false,
-      'app:web-surface': false,
-      'harness:identity': false,
-      'context:file-reference': false,
-      'ui:deliverable-file-references': false,
-      // plan:policy / plan:status 是配套段(绑 exit_plan_mode 终态),不进 sections:
-      // 本档位 workflow 组关闭 → exit_plan_mode 关闭 → 两段随之撤回(见 tool-guides.ts)。
-      // mcp-resource-servers 随三个资源工具的终态自动移除(配套段),不写进 sections。
-    },
-    baseline: defaultBaseline(),
     groups: {
       files: OFF,
       search: OFF,
@@ -560,8 +613,9 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
       schedule: OFF,
       mcp: OFF,
       platform: OFF,
-      other: OFF,
       devtools: OFF,
+      cua: OFF,
+      other: OFF,
     },
     servers: {},
     tools: {},

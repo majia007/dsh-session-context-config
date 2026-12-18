@@ -161,6 +161,56 @@ test('catalog: 按 Agent 放行的工具从无作用域视图与 live Agent 补�
   assert.equal(byName.get('read').description, 'Read a file')
 })
 
+test('catalog: CUA 静态定义把 cua / cua_run_code 补进对应预设', async () => {
+  // CUA provider 在 bundle 层按 live Agent 注册工具：没有 ptc Agent 时 cua 取不到，
+  // 没有 live 会话时 cua_run_code 也取不到。静态定义按模式归属补齐。
+  const registry = {
+    async list() {
+      return [
+        { id: 'standard', name: '标准' },
+        { id: 'ptc', name: 'PTC' },
+      ]
+    },
+    async acquireScope(id) {
+      return { key: { id }, [Symbol.asyncDispose]: async () => {} }
+    },
+  }
+  const makeCtx = (loaded) => ({
+    get(name) {
+      if (name === 'agentPresets') return registry
+      if (name === 'agentPresetRegistry') return { config: { default: 'standard' } }
+      return undefined
+    },
+    agents: { list: () => [] },
+    tools: {
+      schemas: () => [{ name: 'read', description: 'Read a file', parameters: { type: 'object', properties: {} } }],
+    },
+  })
+  const sources = (loaded) => ({
+    loadedPackages: () => loaded,
+    async resolveMany() {},
+    resolve() { return undefined },
+  })
+  const catalog = createCatalog(makeCtx(), () => {}, sources(new Set(['@deepseek-ai/dsh-cua'])))
+  const value = await catalog.buildCatalog()
+  const byName = new Map(value.tools.map((tool) => [tool.name, tool]))
+  assert.ok(byName.has('cua'))
+  assert.ok(byName.has('cua_run_code'))
+  assert.equal(byName.get('cua').group, 'cua')
+  assert.equal(byName.get('cua_run_code').group, 'cua')
+  assert.ok(byName.get('cua').description.includes('desktop access'))
+  assert.ok(byName.get('cua_run_code').description.includes('TypeScript program'))
+  const standard = value.presets.find((preset) => preset.id === 'standard')
+  const ptc = value.presets.find((preset) => preset.id === 'ptc')
+  assert.ok(standard.tools.some((tool) => tool.name === 'cua_run_code'))
+  assert.equal(standard.tools.some((tool) => tool.name === 'cua'), false)
+  assert.ok(ptc.tools.some((tool) => tool.name === 'cua'))
+  assert.equal(ptc.tools.some((tool) => tool.name === 'cua_run_code'), false)
+  // CUA 包没装载时不产生幻影行。
+  const absent = await createCatalog(makeCtx(), () => {}, sources(new Set())).buildCatalog()
+  assert.equal(absent.tools.some((tool) => tool.name === 'cua' || tool.name === 'cua_run_code'), false)
+})
+
 test('catalog: 没人被放行时静态定义兜底补齐放行工具(只对已装载的包)', async () => {
   // 三路枚举都拿不到放行工具的情形(没人进计划模式/加载 Office skill):用随包的
   // 静态定义(dynamic-tools.ts,生成自官方工具目录)补行,但包没装载就不留幻影行,

@@ -24,11 +24,11 @@ export const FILE_REFERENCES_SECTION = 'ui:deliverable-file-references'
 export const PRESENT_TOOL_NAME = 'present'
 
 /**
- * Windows 路径说明(追加在该段末尾):盘符路径原样写进尖括号,盘符前不加前导斜杠。
- * 首部的空格是与宿主原文之间的分隔,拼在正文后即成一句;文案里避开 "present" 一词,
- * 免得 `present` 关闭分支的回归断言把它误判成残留的 present 指令。
+ * Windows 路径说明(追加在该段末尾):盘符路径原样写进尖括号,行号后缀(:20)也写在
+ * 尖括号内,盘符前不加前导斜杠。首部的空格是与宿主原文之间的分隔,拼在正文后即成一句;
+ * 文案里避开 "present" 一词,免得 `present` 关闭分支的回归断言把它误判成残留指令。
  */
-export const WINDOWS_PATH_NOTE = ' On Windows, drive-letter paths take no leading slash (e.g. <D:\\path\\to\\file>).'
+export const WINDOWS_PATH_NOTE = ' On Windows, drive-letter paths take no leading slash and line numbers stay inside the angle brackets (e.g. [file.tsx](<D:\\path\\to\\file.tsx:20>)).'
 
 /** 去掉 `present` 相关句子后的正文;其余句子与宿主原文逐字一致。 */
 export const FORMAT_ONLY_FILE_REFERENCES = 'Prefer showing the primary results within your final response alongside a brief explanation. '

@@ -189,7 +189,7 @@ async function sessionSwitch(routes, payload) {
 test('snapshot:内置预设来自当前插件版本,不是已安装档位', async () => {
   const { routes } = harness()
   const snapshot = await routes.snapshot()
-  assert.deepEqual(snapshot.defaults.map((profile) => profile.id), ['full', 'lean', 'minimal', 'lite', 'zen', 'chat'])
+  assert.deepEqual(snapshot.defaults.map((profile) => profile.id), ['full', 'standard', 'balanced', 'lite', 'zen', 'chat'])
   // 新建下拉复制的是这份模板,已安装 profiles 是另一条线。
   assert.equal(snapshot.defaults.some((profile) => profile.prompt?.prefix?.override === true), true)
 })
@@ -272,7 +272,7 @@ test('snapshot:其他注入消息按档位分组,不混入并行会话', async (
   const second = makeAgent('b', 'beta-kind')
   const state = defaultState()
   state.profiles = state.profiles.map((profile) => ({ ...profile }))
-  state.sessions = { a: 'full', b: 'lean' }
+  state.sessions = { a: 'full', b: 'standard' }
   const routes = createRoutes({
     ctx: {
       agents: { list: () => [first, second], roots: () => [first, second], turnBoundaryOf: () => ({ lastTurn: 1 }) },
@@ -299,9 +299,9 @@ test('snapshot:其他注入消息按档位分组,不混入并行会话', async (
     diagnostics: [],
   })
   const snapshot = await routes.snapshot()
-  assert.deepEqual(Object.keys(snapshot.observedChannelsByProfile).sort(), ['full', 'lean'])
+  assert.deepEqual(Object.keys(snapshot.observedChannelsByProfile).sort(), ['full', 'standard'])
   assert.deepEqual(snapshot.observedChannelsByProfile.full.map((entry) => entry.kind), ['alpha-kind'])
-  assert.deepEqual(snapshot.observedChannelsByProfile.lean.map((entry) => entry.kind), ['beta-kind'])
+  assert.deepEqual(snapshot.observedChannelsByProfile.standard.map((entry) => entry.kind), ['beta-kind'])
 })
 
 test('snapshot:多个根会话的段/上下文取并集,空影子不覆盖另一档位的正文', async () => {
@@ -467,15 +467,15 @@ test('切换档位按会话工作区记住默认档位', async () => {
     end(body) { this.body = String(body ?? '') },
   }
   const pending = routes.handleSession(request, response)
-  const body = Buffer.from(JSON.stringify({ sessionId: 's1', profileId: 'lean' }))
+  const body = Buffer.from(JSON.stringify({ sessionId: 's1', profileId: 'standard' }))
   for (const listener of request.handlers.get('data') ?? []) listener(body)
   for (const listener of request.handlers.get('end') ?? []) listener()
   await pending
   assert.equal(response.status, 200)
   // 该会话所在工作区(cwd)的默认档位被记住;全局 lastUsedId 只作无 cwd 时的兜底。
-  assert.equal(state.lastUsedByWorkspace[workspaceKey('D:/work/a')], 'lean')
-  assert.equal(state.lastUsedId, 'lean')
-  assert.equal(state.sessions.s1, 'lean')
+  assert.equal(state.lastUsedByWorkspace[workspaceKey('D:/work/a')], 'standard')
+  assert.equal(state.lastUsedId, 'standard')
+  assert.equal(state.sessions.s1, 'standard')
 })
 
 test('session 状态与干跑预览:宿主保留名标 readonly,状态恒为开启', async () => {
@@ -503,8 +503,8 @@ test('snapshot:独占系统提示词的会话单独标记,已接管与未接管�
   // full 档位没动人设 → 独占仍生效:面板据此提示「段开关在这个会话里没有对象」。
   const blocked = (await harness({ exclusive }).routes.snapshot()).live[0]
   assert.deepEqual(blocked.exclusive, { section: 'deployment:persona-prefix', takeover: false })
-  // minimal 覆盖了人设 → 已接管,独占语义消失(原本被压制的段会全部回来)。
-  const taken = (await harness({ exclusive, sessionProfile: 'minimal' }).routes.snapshot()).live[0]
+  // Lite 覆盖了人设 → 已接管,独占语义消失(原本被压制的段会全部回来)。
+  const taken = (await harness({ exclusive, sessionProfile: 'lite' }).routes.snapshot()).live[0]
   assert.deepEqual(taken.exclusive, { section: 'deployment:persona-prefix', takeover: true })
   // 普通预设:没有独占段,不报(旧 Host 没有该字段时面板同样按「没有」处理)。
   assert.equal((await harness().routes.snapshot()).live[0].exclusive, null)
@@ -518,7 +518,7 @@ test('session 切换:live 非根子代理会话拒绝直接切换,不写 session
     ctx: null,
   }
   const { routes, state, applyCalls } = harness({ extraAgents: [sub] })
-  const rejected = await sessionSwitch(routes, { sessionId: 'sub-1', profileId: 'lean' })
+  const rejected = await sessionSwitch(routes, { sessionId: 'sub-1', profileId: 'standard' })
   assert.equal(rejected.status, 400)
   assert.deepEqual(rejected.body, { ok: false, error: '子代理会话的档位由显式指派决定，不能直接切换' })
   assert.equal('sub-1' in state.sessions, false, '拒绝时不得写 sessions 记录')
@@ -527,10 +527,10 @@ test('session 切换:live 非根子代理会话拒绝直接切换,不写 session
   assert.equal(applyCalls.length, 0, '拒绝时不得调用 applyTo')
 
   // 没有 live Agent 的会话(例如已结束的子代理会话)保持旧行为:允许切换并记录。
-  const cold = await sessionSwitch(routes, { sessionId: 'cold-1', profileId: 'lean' })
+  const cold = await sessionSwitch(routes, { sessionId: 'cold-1', profileId: 'standard' })
   assert.equal(cold.status, 200)
-  assert.equal(state.sessions['cold-1'], 'lean')
-  assert.equal(state.lastUsedId, 'lean')
+  assert.equal(state.sessions['cold-1'], 'standard')
+  assert.equal(state.lastUsedId, 'standard')
 })
 
 test('snapshot:live 列表仍只列根会话,显式指派的子代理不进根面板', async () => {
