@@ -69,6 +69,14 @@ for (const line of readFileSync(CATALOG, 'utf8').split('\n')) {
   }
 }
 
+// CUA 的两个工具由 bundle 层 provider 按 Agent 注册，不在 docs/tool-catalog.md 的表格里；
+// 来源包固定为 @deepseek-ai/dsh-cua（cua 与 cua_run_code 都登记在该包名下）。
+for (const name of ['cua', 'cua_run_code']) {
+  const packages = tools.get(name) ?? []
+  if (!packages.includes('@deepseek-ai/dsh-cua')) packages.push('@deepseek-ai/dsh-cua')
+  tools.set(name, packages)
+}
+
 const names = [...tools.keys()].sort()
 const entries = names.map((name) => {
   const packages = tools.get(name).sort()
@@ -78,7 +86,8 @@ const entries = names.map((name) => {
 const body = `/**
  * DSH 官方工具名 → 提供它的包(生成文件,勿手改)。
  *
- * 来源:deepseek-harness ${dshVersion} 的 docs/tool-catalog.md。
+ * 来源:deepseek-harness ${dshVersion} 的 docs/tool-catalog.md;另由脚本补入 bundle
+ * 层按 Agent 注册、未进目录表格的 CUA 工具(cua / cua_run_code → @deepseek-ai/dsh-cua)。
  * 重新生成:在包目录执行 \`node scripts/gen-known-tools.mjs\`(checkout 路径用 DSH_SRC 覆盖)。
  *
  * 只在运行时作为「本插件装载前已注册的工具」的补证使用:解析时还要与当前组合里

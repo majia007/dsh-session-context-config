@@ -6,8 +6,11 @@
  */
 import { BASELINE_DEFAULTS, type BaselineFlags } from '../baseline.ts'
 
-/** 状态文件版本:v5 新增显式指派表 `assignments`(见 host/state.ts)。 */
-export const VERSION = 5
+/**
+ * 状态文件版本:v5 新增显式指派表 `assignments`;v6 从 `other` 组拆出 `cua` 组
+ * (旧档位的 `other` 状态迁到 `cua`,见 host/state.ts)。
+ */
+export const VERSION = 6
 
 export const ON = 'on'
 export const DEFER = 'defer'
@@ -151,9 +154,11 @@ export const GROUPS: ReadonlyArray<{ id: string; title: string; test: (name: str
   { id: 'platform', title: '平台', test: (n) => /^(load_workspace_dependencies|working_directory|lsp)/.test(n) },
   // 插件开发/宿主诊断:非常用,完整档延迟,精简与极简隐藏。
   { id: 'devtools', title: '插件开发', test: (n) => /^(plugin_manager|cordis_)/.test(n) },
-  // PTC 的程序入口(run_code / cua_run_code)不单独成组:PTC 是「批量执行方式」而不是功能。
-  // 按功能归组——run_code 没有独立功能、随 other;cua_run_code 与 cua 同属 Computer Use,
-  // 也落 other。为执行方式建组会让「关 PTC」连带关掉同组的功能工具。
+  // Computer Use 单独成组:cua 只注册给 ptc 预设(原始工具),其余预设注册程序入口
+  // cua_run_code;两套名字同组同终态,组开关跨预设统一管理,不再随 other 的疏密切换。
+  { id: 'cua', title: 'Computer Use', test: (n) => n === 'cua' || n === 'cua_run_code' },
+  // PTC 的 run_code 是批量执行方式而不是功能:没有独立功能、随 other。
+  // 为执行方式建组会让「关 PTC」连带关掉同组的功能工具。
   { id: 'other', title: '其他', test: () => true },
 ]
 
@@ -347,7 +352,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     autoContinueOnMaxTokens: false,
     autoBlockNewChannels: false,
     windowsPathNote: true,
-    groups: { workflow: DEFER, goal: DEFER, schedule: DEFER, mcp: DEFER, devtools: DEFER, other: DEFER },
+    groups: { workflow: DEFER, goal: DEFER, schedule: DEFER, mcp: DEFER, devtools: DEFER, cua: DEFER, other: DEFER },
     servers: {},
     tools: {},
     summaries: {},
@@ -368,7 +373,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     autoContinueOnMaxTokens: false,
     autoBlockNewChannels: false,
     windowsPathNote: true,
-    groups: { workflow: OFF, goal: OFF, schedule: OFF, mcp: DEFER, devtools: OFF, other: DEFER },
+    groups: { workflow: OFF, goal: OFF, schedule: OFF, mcp: DEFER, devtools: OFF, cua: DEFER, other: DEFER },
     servers: {},
     tools: {},
     summaries: {},
@@ -399,6 +404,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
       schedule: OFF,
       mcp: OFF,
       devtools: OFF,
+      cua: OFF,
       other: OFF,
     },
     servers: {},
@@ -441,6 +447,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
       mcp: DEFER,
       platform: OFF,
       devtools: OFF,
+      cua: DEFER,
       other: DEFER,
     },
     // 搜索组关闭、只把 grep/glob 用工具级 force 提回：组级 force 会连组内其它搜索
@@ -494,6 +501,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
       mcp: OFF,
       platform: OFF,
       devtools: OFF,
+      cua: OFF,
       other: OFF,
     },
     // MCP 与第三方全关 → 没有延迟工具，planFor 连 tool_search 一起隐藏。
@@ -552,6 +560,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
       schedule: OFF,
       mcp: OFF,
       platform: OFF,
+      cua: OFF,
       other: OFF,
       devtools: OFF,
     },

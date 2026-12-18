@@ -45,11 +45,11 @@ test('分组与 server 归属：锚定前缀，不靠子串猜', () => {
   assert.equal(groupOf('load_workspace_dependencies'), 'platform')
   assert.equal(groupOf('plugin_manager'), 'devtools')
   assert.equal(groupOf('cordis_inspect_query'), 'devtools')
-  // PTC 的程序入口按功能归组(执行方式不是功能):run_code 无独立功能、cua_run_code 与 cua
-  // 同属 Computer Use,三者都落 other。
+  // PTC 的 run_code 是宿主保留名，归 other；CUA 的 cua（ptc 预设）与 cua_run_code
+  // （其余预设）同属独立 cua 组，跨预设统一管理。
   assert.equal(groupOf('run_code'), 'other')
-  assert.equal(groupOf('cua_run_code'), 'other')
-  assert.equal(groupOf('cua'), 'other')
+  assert.equal(groupOf('cua_run_code'), 'cua')
+  assert.equal(groupOf('cua'), 'cua')
   assert.equal(serverOf('mcp__github__create_issue'), 'github')
   assert.equal(serverOf('mcp_connector_list'), 'mcp_connector')
   assert.equal(serverOf('read'), null)
@@ -183,9 +183,14 @@ test('配套段成员表：资源工具 / 子代理角色 / PTC / cua 按终态�
   assert.equal(hiddenCompanionSection({ ...base, groups: { other: 'off' } }, 'tools:ptc-only'), false)
   assert.equal(hiddenCompanionSection({ ...base, groups: { other: 'off' } }, 'tools:sdk'), false)
   assert.equal(hiddenCompanionSection({ ...base, tools: { run_code: 'off' } }, 'tools:ptc-only'), false, '保留名关不掉,段也不撤回')
-  // cua 族两个名字都要关才移除(cua 与 cua_run_code 都落 other)。
-  assert.equal(hiddenCompanionSection({ ...base, tools: { cua: 'off', cua_run_code: 'off' } }, 'computer-use:cua-driver-native'), true)
+  // cua 族两个名字同落 cua 组:组关闭即两个工具名同时为 OFF，两个 CUA 引导段都撤回。
+  assert.equal(hiddenCompanionSection({ ...base, groups: { cua: 'off' } }, 'computer-use:cua-driver-native'), true)
+  assert.equal(hiddenCompanionSection({ ...base, groups: { cua: 'off' } }, 'computer-use:dsh-cua'), true)
+  assert.equal(hiddenCompanionSection({ ...base, groups: { cua: 'defer' } }, 'computer-use:dsh-cua'), false)
   assert.equal(hiddenCompanionSection({ ...base, tools: { cua: 'off' } }, 'computer-use:cua-driver-native'), false)
+  assert.equal(hiddenCompanionSection({ ...base, tools: { cua: 'off' } }, 'computer-use:dsh-cua'), false)
+  assert.equal(hiddenCompanionSection({ ...base, tools: { cua: 'off', cua_run_code: 'off' } }, 'computer-use:dsh-cua'), true)
+  assert.equal(hiddenCompanionSection({ ...base, tools: { cua: 'off', cua_run_code: 'off' } }, 'computer-use:cua-driver-native'), true)
   // 前缀成员按「可见工具名」判定:拿不到名单(宿主查询面不可用)时保守不裁;拿了名单就按
   // 匹配到的工具判——一个都没匹配上 = 这族工具对当前 agent 整族不可见(被隐藏的工具不进
   // 可见名单),而正文是静态常量、不会自己变空,必须移除。
@@ -210,7 +215,7 @@ test('配套段名字口径：Host 与 Client 共用一份，面板列成只读�
     'tool:read', 'mcp:demo', 'mcp:demo:tools', 'team:policy',
     'mcp-resource-servers', 'subagent-roles:catalog',
     'browser-use:stagehand-native', 'computer-use:cua-driver-native',
-    'tools:ptc-only', 'tools:sdk', 'plan:policy', 'plan:status',
+    'computer-use:dsh-cua', 'tools:ptc-only', 'tools:sdk', 'plan:policy', 'plan:status',
   ]) {
     assert.equal(isCompanionSectionName(name), true, `${name} 应判为配套段`)
   }

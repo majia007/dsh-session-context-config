@@ -206,7 +206,8 @@ export const SECTION_OPTIONS: SectionOption[] = [
   // 配套段:不可单独配置,列出只为让用户看到「模型为什么会收到这段」以及该去关哪一项工具。
   { name: 'team:policy', label: '团队协作规则', desc: '团队任务板的使用规则；随 team_task_* 工具的终态自动注入或移除，不单独配置。', group: 'conditional', order: 600, companion: true },
   { name: 'browser-use:stagehand-native', label: '浏览器使用引导', desc: 'stagehand_* 浏览器工具的用法；随这族工具的终态自动注入或移除，不单独配置。', group: 'conditional', order: 3000, companion: true },
-  { name: 'computer-use:cua-driver-native', label: 'Computer Use 引导', desc: 'cua / cua_run_code 的用法；随这族工具的终态自动注入或移除，不单独配置。', group: 'conditional', order: 3000, companion: true },
+  { name: 'computer-use:dsh-cua', label: 'Computer Use 使用说明', desc: 'cua / cua_run_code 的用法；随这族工具的终态自动注入或移除，不单独配置。', group: 'conditional', order: 3000, companion: true },
+  { name: 'computer-use:cua-driver-native', label: 'Computer Use 引导', desc: 'cua / cua_run_code 的用法；随这族工具的终态自动注入或移除，不单独配置。', group: 'conditional', order: 3001, companion: true },
   { name: 'mcp-resource-servers', label: 'MCP 资源服务器', desc: 'MCP 资源服务器清单与三个资源工具的用法；随这族工具的终态自动注入或移除，不单独配置。', group: 'conditional', order: 3100, companion: true },
 ]
 

@@ -47,6 +47,8 @@ export const BUILTIN_TOOL_TRANSLATIONS: Record<string, string> = {
   "Run a JavaScript workflow script that orchestrates subagents at scale. Use this for work that fans out across many independent pieces — an audit over many files, a migration, multi-angle research, adversarial verification of findings — wher": "运行 JavaScript 工作流脚本，大规模编排子代理。适合分散成许多独立片段的工作（多文件审计、迁移、多角度调研、对抗性复核）。",
   "Read the current working directory, or change it with cd. Relative paths use the current directory. Existing shells and running processes keep their own directories.": "读取当前工作目录，或用 cd 切换。相对路径按当前目录解析；已有的 shell 与运行中的进程保留自己的目录。",
   "Create or fully replace a UTF-8 text file.": "创建或完整替换一个 UTF-8 文本文件。",
+  "Inspect desktop access, select an application and window, read accessibility state, capture screenshots or dispatch input. Use appHandle from getApp; verify actions by reading fresh state.": "检查桌面访问权限、选择应用与窗口、读取可访问性状态、截屏或派发输入。用 getApp 返回的 appHandle；操作后重新读取最新状态来验证动作。",
+  "Run a TypeScript program to observe and operate desktop applications. The global cua object is ready to use; retain application and window objects across calls. Call other session tools directly outside cua_run_code. Use inspect(...values) to display selected text and images. Each program starts in the Session's current directory. Running programs keep their initial directory.": "运行 TypeScript 程序来观察和操作桌面应用。全局 cua 对象已就绪；应用和窗口对象可跨调用保留。在 cua_run_code 之外直接调用其它会话工具。用 inspect(...values) 显示选中的文本和图片。每个程序从会话当前目录启动；运行中的程序保持启动时的目录。",
 }
 
 /** 历史收录 key 的截断长度:目录曾按前 240 字符截断描述,长条目全部正好这么长。 */

@@ -558,8 +558,8 @@ export function SystemMessageCard({ profile, patch, patchBaseline, sections, too
           target.windowsPathNote = checked
         }),
         title: h('span', { className: styles.segmentLabel }, 'Windows 路径说明'),
-        desc: '在该段末尾追加一句 Windows 路径写法：链接目标直接写盘符绝对路径（如 <D:\\path\\to\\file>），不要在盘符前加前导斜杠。仅 Windows 生效。',
-        tooltip: '追加在该段末尾的原文：On Windows, drive-letter paths take no leading slash (e.g. <D:\\path\\to\\file>).',
+        desc: '在该段末尾追加一句 Windows 路径写法：链接目标直接写盘符绝对路径，行号写在尖括号内（如 [file.tsx](<D:\\path\\to\\file.tsx:20>)），不要在盘符前加前导斜杠。仅 Windows 生效。',
+        tooltip: '追加在该段末尾的原文：On Windows, drive-letter paths take no leading slash and line numbers stay inside the angle brackets (e.g. [file.tsx](<D:\\path\\to\\file.tsx:20>)).',
       }),
     )
   })

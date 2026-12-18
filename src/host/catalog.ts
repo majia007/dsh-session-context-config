@@ -1,6 +1,7 @@
 import { GROUPS, SEARCH_TOOL_NAME } from './constants.ts'
 import { definitionTokens, firstSentence, groupOf, isDeferredPlaceholder, placeholderTokens, serverOf, worthDeferring } from './tools.ts'
 import { isReservedTool } from '../tool-names.ts'
+import { CUA_TOOL_DEFINITIONS } from './cua-tools.ts'
 import { DYNAMIC_TOOL_DEFINITIONS } from './dynamic-tools.ts'
 import { readToolSchemas } from './tool-table.ts'
 import type { SourceIndex, ToolSource } from './sources.ts'
@@ -172,14 +173,25 @@ export function createCatalog(
       }
     }
     // ③ 静态兜底:没有任何 live Agent 被放行时上面两路仍缺行(如没人进过计划模式时
-    // exit_plan_mode、没人加载 Office skill 时 document_*)。用随包发布的静态定义补,
-    // 但只对真装载了的包生效。名单拿不到(老桩没有该方法,或注册表读不到)时按「不设门」:
+    // exit_plan_mode、没人加载 Office skill 时 document_*、没有 ptc/程序模式 live Agent
+    // 时 CUA 的 cua / cua_run_code)。用随包发布的静态定义补读,只对真装载了的包生效。
+    // 名单拿不到(老桩没有该方法,或注册表读不到)时按「不设门」:
     // 宁可多列一行(来源 tooltip 会写「当前组合没有装载该包」),也不静默丢掉补读。
     const loadedPkgs = typeof sources.loadedPackages === 'function' ? sources.loadedPackages() : null
-    for (const def of DYNAMIC_TOOL_DEFINITIONS) {
+    const staticDefinitions: ReadonlyArray<{
+      name: string
+      pkg: string
+      description: string
+      parameters: unknown
+      presets: readonly string[] | null
+      excludePresets?: readonly string[]
+    }> = [...DYNAMIC_TOOL_DEFINITIONS, ...CUA_TOOL_DEFINITIONS]
+    for (const def of staticDefinitions) {
       if (union.has(def.name)) continue
       if (loadedPkgs !== null && !loadedPkgs.has(def.pkg)) continue
-      const presetIds = (def.presets ?? presets.map((preset) => preset.id)).filter((id) => presets.some((preset) => preset.id === id))
+      const presetIds = (def.presets ?? presets.map((preset) => preset.id))
+        .filter((id) => presets.some((preset) => preset.id === id) && !(def.excludePresets ?? []).includes(id))
+      if (presetIds.length === 0) continue
       addSupplement({ name: def.name, description: def.description, parameters: def.parameters }, presetIds)
     }
     for (const preset of presets) preset.tools.sort((a, b) => a.name.localeCompare(b.name))

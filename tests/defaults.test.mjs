@@ -76,6 +76,7 @@ test('默认预设：Chat 保持全关', () => {
   assert.deepEqual(chat.prompt.suffix, { enabled: false, override: false, text: '' })
   assert.equal(chat.groups.files, OFF)
   assert.equal(chat.groups.platform, OFF)
+  assert.equal(chat.groups.cua, OFF)
   assert.equal(chat.contexts['working-directory:current'], false)
   assert.equal(chat.contexts['subagent:identity'], false)
   assert.equal(chat.sections['harness:identity'], false)
@@ -111,7 +112,10 @@ test('默认预设：Lite 放开读写/搜索/命令工具面，MCP 与第三方
   assert.equal(lite.channels['skill-catalog'], undefined, '技能目录消息应注入')
   // 只有 MCP 与第三方延迟 → planFor 照常注入 tool_search。
   assert.equal(lite.groups.mcp, DEFER)
+  assert.equal(lite.groups.cua, DEFER)
   assert.equal(lite.groups.other, DEFER)
+  assert.equal(effectiveState(lite, 'cua'), DEFER)
+  assert.equal(effectiveState(lite, 'cua_run_code'), DEFER)
   assert.equal(effectiveState(lite, 'mcp_connector_demo'), DEFER)
   assert.equal(lite.tools.tool_search, undefined, 'tool_search 由 planFor 自动管理，不进档位表')
   // 插件开发/编排/目标/调度/协作全关。
@@ -136,7 +140,10 @@ test('默认预设：Zen 关 MCP 与第三方，连 tool_search 一起隐藏', (
   }
   // MCP 与第三方全关 → 没有延迟工具,planFor 把 tool_search 放进 hidden。
   assert.equal(zen.groups.mcp, OFF)
+  assert.equal(zen.groups.cua, OFF)
   assert.equal(zen.groups.other, OFF)
+  assert.equal(effectiveState(zen, 'cua'), OFF)
+  assert.equal(effectiveState(zen, 'cua_run_code'), OFF)
   for (const name of ['mcp_connector_demo', 'session_recall', 'plugin_manager']) {
     assert.equal(effectiveState(zen, name), OFF, `${name} 应关闭`)
   }
@@ -165,19 +172,26 @@ test('默认预设：Lite / Zen 提示词只做工具路由，不复述工具用
   assert.doesNotMatch(LITE_PROMPT, /<tools>/)
 })
 
-test('默认预设：PTC 入口按功能归组，但保留名恒开启（档位关不掉）', () => {
-  // PTC 是「批量执行方式」而不是功能:run_code 无独立功能、cua_run_code 与 cua 同属
-  // Computer Use,都不单独成组。
+test('默认预设：CUA 独立成组，PTC 入口保留名恒开启（档位关不掉）', () => {
+  // PTC 是「批量执行方式」而不是功能:run_code 无独立功能、归 other;
+  // cua(仅 ptc 预设的原始工具)与 cua_run_code(其余预设的程序入口)同属 cua 组,
+  // 组状态对两套预设生效。
   assert.equal(groupOf('run_code'), 'other')
-  assert.equal(groupOf('cua_run_code'), 'other')
+  assert.equal(groupOf('cua_run_code'), 'cua')
+  assert.equal(groupOf('cua'), 'cua')
   // run_code 是宿主保留名(不能注册/遮蔽/restrict 点名,见 src/tool-names.ts 的 RESERVED_TOOL_NAMES),
   // 档位改不动它:终态恒「开启」。配套段判定也走同一个函数——不早退的话,「其他」组一关,
   // 工具还在请求里、讲它用法的 tools:ptc-only / tools:sdk 却被撤回。
   for (const id of ['full', 'lean', 'lite', 'minimal', 'zen', 'chat']) {
     assert.equal(effectiveState(profileById(id), 'run_code'), ON, `${id} 的 run_code 恒开启`)
   }
-  // cua_run_code 不是保留名,照常随 other 组(极简 / Zen / Chat 关闭)。
+  // cua 族随 cua 组:完整/精简/Lite 延迟,极简/Zen/Chat 关闭。
+  for (const id of ['full', 'lean', 'lite']) {
+    assert.equal(effectiveState(profileById(id), 'cua'), DEFER, `${id} 的 cua 应延迟`)
+    assert.equal(effectiveState(profileById(id), 'cua_run_code'), DEFER, `${id} 的 cua_run_code 应延迟`)
+  }
   for (const id of ['minimal', 'zen', 'chat']) {
+    assert.equal(effectiveState(profileById(id), 'cua'), OFF, `${id} 的 cua 应关闭`)
     assert.equal(effectiveState(profileById(id), 'cua_run_code'), OFF, `${id} 的 cua_run_code 应关闭`)
   }
 })
