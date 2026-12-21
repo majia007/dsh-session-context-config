@@ -181,20 +181,16 @@ test('默认预设：非 Chat 档位保留动态沙箱/审批策略说明，统�
   }
 })
 
-test('默认预设：Lite / Zen 提示词只做工具路由，不复述工具用法', () => {
-  assert.match(LITE_PROMPT, /^You are a coding assistant powered by the \{\{model\}\} model, running inside DeepSeek Harness\./)
-  assert.match(LITE_PROMPT, /<rules>/)
-  assert.match(LITE_PROMPT, /Use the glob tool to find files by name, extension, or path pattern/)
-  assert.match(LITE_PROMPT, /Use the grep tool to search file contents/)
-  assert.match(LITE_PROMPT, /Use the \{\{shell\}\} tool to list directories and run commands/)
-  // 三条工具规则各自独立成行,不再把文件/目录/内容写进同一句(会出「列文件算哪边」的滑坡)。
-  assert.doesNotMatch(LITE_PROMPT, /Use grep for file contents, glob for files by path/)
-  // 工具用法归各自的 description / 参数说明,提示词不抄第二份。
-  assert.doesNotMatch(LITE_PROMPT, /old_string must match exactly/)
-  assert.doesNotMatch(LITE_PROMPT, /replace_all/)
-  assert.doesNotMatch(LITE_PROMPT, /read_image for images/)
-  // 不写 <tools> 清单:工具说明由 tools 数组与 tool:* 引导段自动注入。
-  assert.doesNotMatch(LITE_PROMPT, /<tools>/)
+test('默认预设：Lite / Zen 提示词只保留宿主提示词未覆盖的规则', () => {
+  assert.ok(LITE_PROMPT.startsWith('You are a coding agent powered by the {{model}} model.\n\n<rules>\n'))
+  assert.match(LITE_PROMPT, /Use the \{\{shell\}\} tool to list directories and run commands; never enumerate files or search file contents with it/)
+  assert.match(LITE_PROMPT, /Be concise in your responses/)
+  assert.match(LITE_PROMPT, /Run long-running commands, services, and daemons as background jobs/)
+  // glob/grep/edit/write 与文件路径格式由宿主 tool:* 引导段和 ui:deliverable-file-references 覆盖,不再复述;
+  // 宿主 guidance 只点名 Unix 等价物,Windows 的 shell 命令由 shell 规则兜住。
+  assert.doesNotMatch(LITE_PROMPT, /glob tool|grep tool|Use edit for small changes|Give the path when/)
+  // 工具用法归各自的 description / 参数说明,提示词不抄第二份;不写 <tools> 清单。
+  assert.doesNotMatch(LITE_PROMPT, /old_string|replace_all|read_image|<tools>/)
   for (const id of ['lite', 'zen']) {
     assert.equal(profileById(id).prompt.prefix.text, LITE_PROMPT)
     assert.equal(profileById(id).prompt.suffix.enabled, false)

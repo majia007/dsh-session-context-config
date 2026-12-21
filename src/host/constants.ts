@@ -317,32 +317,33 @@ function defaultBaseline(): BaselineFlags {
 }
 
 /**
- * Lite / Zen 共用的前置提示词:身份行 + 行为规则。
+ * Lite / Zen 共用的前置提示词:身份行 + 精简行为规则。
  *
- * 只写「什么时候用哪个工具」与回答风格,不写工具用法:pattern 语法、条数上限、
- * `old_string` 精确匹配这些都在各自工具的 description / 参数说明里,提示词再抄
- * 一份就是双份维护。也不写 <tools> 清单——工具说明由 tools 数组与 tool:* 引导段
- * 自动注入。
+ * 首行沿用宿主默认部署人设句(standard 等预设的 persona prefix),档位覆盖
+ * persona-prefix 时把它一起带上,替换后仍保留身份句。
  *
- * 工具路由这几条必须留:宿主给 glob/grep 的 guidance 只点名 Unix 侧等价物
- * ("not shell find" / "not shell grep or rg"),没有一条管 PowerShell 的
- * Get-ChildItem / Select-String,所以 pwsh 那一路的分工只能在这里补。
+ * 规则只留宿主提示词未覆盖的内容:宿主 tool:* 引导段、工具描述与保留的
+ * ui:deliverable-file-references 段已经覆盖一般工具路由(glob/grep)、编辑与覆写
+ * 选择(edit/write)及文件链接格式,这里不再抄第二份。剩下三类是宿主没有管到的:
+ * - shell 分工:宿主现成 guidance 只点名 Unix 侧等价物("not shell find" /
+ *   "not shell grep or rg"),这里显式禁止用 shell 枚举文件或搜文件内容——
+ *   Windows 的 Get-ChildItem / Select-String 等命令也一并兜住;目录清单不展开成
+ *   文件。
+ * - 长任务放后台:没有别处说明——Lite / Zen 把 pwsh 设为延迟,`run_in_background`
+ *   的参数说明被占位剥掉,`tool:jobs` 只讲追踪与收尾。
+ * - 「Be concise」在宿主提示词里没有对应句。
  *
- * 规则按「动作对象」二分而不是按动词:找文件归 glob、找目录归 shell、搜内容归 grep,
- * 每条各自带禁令——把三者写进一句会出现「列这个目录下的文件算 listing 还是 file
- * discovery」的滑坡(实测踩过)。`{{shell}}` 由本插件按会话的 shell 工具渲染成
- * pwsh / bash,不在宿主变量表里。
+ * 不写工具用法(pattern 语法、条数上限、`old_string` 精确匹配这些都在各自
+ * description / 参数说明里)与 <tools> 清单——工具说明由 tools 数组与 tool:*
+ * 引导段自动注入。`{{shell}}` 由本插件按会话的 shell 工具渲染成 pwsh / bash,
+ * 不在宿主变量表里。
  */
 export const LITE_PROMPT = [
-  'You are a coding assistant powered by the {{model}} model, running inside DeepSeek Harness. Help users inspect files, run commands, and modify code.',
+  'You are a coding agent powered by the {{model}} model.',
   '',
   '<rules>',
-  '- Use the glob tool to find files by name, extension, or path pattern; never enumerate files with the {{shell}} tool.',
-  '- Use the grep tool to search file contents; never search file contents with the {{shell}} tool.',
-  '- Use the {{shell}} tool to list directories and run commands; a directory listing never expands into enumerating its files.',
-  '- Use edit for small changes; use write only for new files or complete rewrites',
+  '- Use the {{shell}} tool to list directories and run commands; never enumerate files or search file contents with it (a directory listing never expands into enumerating its files).',
   '- Be concise in your responses',
-  '- Give the path when you mention a file',
   '- Run long-running commands, services, and daemons as background jobs',
   '</rules>',
 ].join('\n')

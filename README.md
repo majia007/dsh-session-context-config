@@ -114,7 +114,7 @@ server = 关闭       → 关闭
 
 - **直接加载与延迟**：六个非 Chat 预设都把终端（`pwsh` 等）设为延迟，按需经 `tool_search` 取回完整定义；交互、目标、MCP 与第三方等同样按需延迟。Full / Standard / Balanced 覆盖其余能力；Lite 关闭平台、插件开发、调度、CUA 与协作编排；Zen 再关闭 MCP、第三方、技能与平台。
 - **内置 Web 工具**：`web_search` / `web_fetch` 在 MCP 未关闭的档位（Full / Standard / Balanced / Lite）与 MCP 中的等效工具一起延迟；Zen / Chat 的 MCP 关闭，两者随之隐藏。`apply_patch` 随 `files` 组默认开启。
-- **人设与附加规则**：Full / Standard / Balanced 沿用部署人设，六段附加规则与自定义寄语全开；Lite / Zen 前置使用 `LITE_PROMPT`（首行声明 `powered by the {{model}} model` 与运行在 DeepSeek Harness），后缘关闭，附加规则全关；Chat 双槽位与附加规则全关。
+- **人设与附加规则**：Full / Standard / Balanced 沿用部署人设，六段附加规则与自定义寄语全开；Lite / Zen 前置使用精简版 `LITE_PROMPT`（首句沿用宿主默认人设 `You are a coding agent powered by the {{model}} model.`，规则只留宿主工具提示未覆盖的内容：shell 列目录与运行命令（不用于枚举文件或搜内容）、回答简洁与长任务放后台），后缘关闭，附加规则全关；Chat 双槽位与附加规则全关。
 - **上下文与注入**：六档统一关闭 `harness:source` 与 `app:web-surface`。除 Chat 外保留 `sandbox:policy`、`approval:policy`（按会话动态生成当前策略说明；完全权限下说明不限制修改、审批自动拒绝，是模型判断边界的唯一来源）。Lite 打开环境事实（platform / shell / git）；Zen / Chat 关闭环境事实与 workspace-mods 扩展上下文——Zen 的设计原则是**可经命令行获取、又非所有任务必需的信息不默认注入**。Zen 保留 `ui:deliverable-file-references` 段，在 `present` 不可用时仍提供 Markdown 链接格式说明（Windows 路径尤其需要）。
 - **行为增强**：Full / Standard / Balanced / Lite / Zen 默认开启注入消息前置、两类技能正文去重、已读工作区指令去重、输出截断自动续轮与问询永不超时；Chat 保持宿主默认。Zen / Chat 默认拦截新发现的注入类型（`channels` 里已记录的 `on` 项作为白名单）。
 - **CUA 与保留名**：Computer Use 的 `cua` 与 `cua_run_code` 同属独立的 `cua` 组——Full / Standard / Balanced 延迟，Lite / Zen / Chat 关闭。`run_code` 是宿主保留名，任何档位都关不掉、延迟不掉；讲它用法的 `tools:ptc-only` / `tools:sdk` 引导段同理保留。
