@@ -7,6 +7,7 @@ import { isReservedTool } from '../tool-names.ts'
 import { isCompanionSectionName } from '../tool-guides.ts'
 import { mcpServerNames } from './mcp-servers.ts'
 import { exclusiveFromAssembly, personaIntervention } from './profiles.ts'
+import { applyRootProfileRecord } from './profiles-service.ts'
 import { lastUsedFor, messageOf, normalizeState, recordLastUsed, recordSession, statePath, type PluginState } from './state.ts'
 import type { StateStore } from './state-store.ts'
 import type { ProfileRuntime } from './profiles.ts'
@@ -591,12 +592,13 @@ export function createRoutes(deps: RoutesDeps): RoutesRuntime {
       if (profileId !== 'none' && !profiles.profileById(profileId)) {
         return sendJson(response, 400, { ok: false, error: 'unknown profile' })
       }
-      recordSession(store.state, sessionId, profileId)
-      // 记住「该会话所在工作区最近选择的档位」:新会话按工作区取默认档位,
-      // 一个工作区的选择不再影响其它工作区。拿不到 cwd 时只更新全局兜底。
-      recordLastUsed(store.state, kit.cwdOf(agent), profileId)
-      store.persistSoon()
-      if (agent) await profiles.applyTo(agent, profileId)
+      // 记录/持久化/套用与服务的 setRootProfile 共用同一套核心步骤;
+      // 面板切换另需记住工作区默认档位(服务方法不改工作区默认)。
+      await applyRootProfileRecord(store, profiles, sessionId, profileId, agent, () => {
+        // 记住「该会话所在工作区最近选择的档位」:新会话按工作区取默认档位,
+        // 一个工作区的选择不再影响其它工作区。拿不到 cwd 时只更新全局兜底。
+        recordLastUsed(store.state, kit.cwdOf(agent), profileId)
+      })
       sendJson(response, 200, { ok: true, snapshot: await snapshot() })
     } catch (error) {
       sendJson(response, 400, { ok: false, error: messageOf(error) })

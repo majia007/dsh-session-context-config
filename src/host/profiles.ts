@@ -819,7 +819,7 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
    *
    * 为什么不能整份 release→重注册:宿主的每个 step 有一份按「定义 + 注册」对象身份
    * 比对的准入集,执行时逐名复核当刻的工具表;整份重建会让该 step 内所有延迟工具
-   * 立刻报 `unknown tool`(实测:governance 重载触发 tools/change,300ms 去抖落在
+   * 立刻报 `unknown tool`(实测:某插件重载触发 tools/change,300ms 去抖落在
    * 下一步,模型按原 schema 调用 plugin_manager / cordis_inspect_query 全部失败,
    * 再下一步自愈)。工具表变化只影响新增/消失的名字,增量 diff 就够了。
    */

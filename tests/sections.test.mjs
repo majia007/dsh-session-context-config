@@ -294,10 +294,10 @@ test('Chat 档位：已知段与配套段的正文全部撤回，已知上下文
   const { events, agent } = await applyWithProfile({ ...chat }, { schemas: [{ name: 'stagehand_click' }] })
   const hook = events.get('system-prompt/assemble')?.[0]
   assert.ok(hook, '没有注册 system-prompt/assemble 过滤器')
-  // 已知段 + 配套段(tool: / mcp: / team:policy / plan:policy / plan:status / 资源服务器 / 子代理角色 / PTC / 浏览器 / Computer Use)。
+  // 已知段 + 配套段(tool: / mcp: / team:policy / plan:policy / plan:status / 资源服务器 / PTC / 浏览器 / Computer Use)。
   // 人设两段不在列表里:它们靠 agent 作用域空影子变空,不靠删除。
   const sectionNames = [
-    'harness:identity', 'subagent-roles:catalog', 'context:file-reference',
+    'harness:identity', 'context:file-reference',
     'ui:deliverable-file-references', 'harness:source', 'app:web-surface',
     'plan:policy', 'plan:status', 'tools:ptc-only', 'tools:sdk', 'team:policy',
     'browser-use:stagehand-native', 'computer-use:cua-driver-native', 'computer-use:dsh-cua', 'mcp-resource-servers',

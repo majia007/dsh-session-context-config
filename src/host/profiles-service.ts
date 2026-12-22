@@ -1,16 +1,19 @@
 /**
  * 对外档位服务 `sessionContextProfiles`(协议 v1)。
  *
- * 消费方(如 dsh-workspace-mods 的 session_spawn)不写进静态 inject,按需 `ctx.get` 接入:
- * 列档位、显式指派/释放子代理档位、查询指派与当前生效档位。根会话仍由本插件自己的面板
- * 与 `sessions` 记录决定;`assignments` 只表达「显式指派的子代理按哪个档位运行」。
+ * 消费方(如 dsh-workspace-mods 的 session_spawn/session_create/session_update)不写进静态
+ * inject,按需 `ctx.get` 接入:列档位、显式指派/释放子代理档位、设置/清除根会话档位、查询
+ * 指派与当前生效档位。根会话档位写 `sessions` 记录(面板路由与 `setRootProfile` 共用同一
+ * 核心步骤);`assignments` 只表达「显式指派的子代理按哪个档位运行」。
  *
  * 运行时协作的边界:通道过滤器的注册/撤销(ensureChannelFilter / releaseChannelFilter)由
  * index.ts 注入同一个闭包,这里不复制第二份过滤逻辑;live 子代理的即时套用与撤销都在这里
- * 完成,根会话一律不动——live 根会话在写 assignments 之前就被拒绝(冷会话/未创建会话仍可
- * 预指派)。`assign` 先登记指派并 persistSoon(防抖落盘),再对 live 子代理 `applyTo`——
- * `applyTo` 抛错时**不回滚**指派,把错误原样留给调用方。持久指派只在 `release()` 或 LRU
- * 淘汰时清除;`agent/disposed` 只释放运行时,派留给同 id resume 时重新套用。
+ * 完成。`assign` 在写 assignments 之前拒绝 live 根会话(冷会话/未创建会话仍可预指派);
+ * `setRootProfile` 在写记录之前拒绝 live 非根子代理,对 live 根 Agent 立即 `applyTo` 且不
+ * 更新工作区默认档位。`assign` 先登记指派并 persistSoon(防抖落盘),再对 live 子代理
+ * `applyTo`——`applyTo` 抛错时**不回滚**指派,把错误原样留给调用方;`setRootProfile` 同理,
+ * 已写记录不回滚。持久指派只在 `release()` 或 LRU 淘汰时清除;`agent/disposed` 只释放运行时,
+ * 派留给同 id resume 时重新套用。
  *
  * 并发:同一 sessionId 的 live 套用按调用序串行;每次 assign / release / LRU 淘汰都推进
  * 该会话的代次。旧 assign 在 await `applyTo` 期间被取代时,恢复后若已不是当前代次(或
@@ -23,6 +26,7 @@ import {
   effectiveAssignmentOf,
   normalizeSessionId,
   recordAssignment,
+  recordSession,
   releaseAssignment,
   SESSION_ID_LIMIT,
 } from './state.ts'
@@ -52,6 +56,13 @@ export interface SessionContextProfilesApi {
    * 档位不存在抛 `code=SESSION_CONTEXT_UNKNOWN_PROFILE`。
    */
   assign(sessionId: string, profileId: string): Promise<void>
+  /**
+   * 设置/清除根会话档位(供其它插件按会话显式设置档位):
+   * 写根会话 `sessions` 记录(profileId 可为具体档位 id 或 'none')并持久化;
+   * 目标有 live 根 Agent 时 `await applyTo`;目标为 live 非根子代理时抛错拒绝;
+   * 不更新工作区默认 lastUsed(与面板切换不同)。`applyTo` 抛错原样抛出且记录不回滚。
+   */
+  setRootProfile(sessionId: string, profileId: string): Promise<void>
   /** 清持久指派并 persistSoon;有 live 非根 Agent 时同步撤销运行时套用(通道过滤器 + 档位应用)。 */
   release(sessionId: string): void
   /** 仅有效显式指派表里的值(档位仍存在),不回退根 `sessions` 记录。 */
@@ -85,6 +96,26 @@ function summaryOf(profile: ContextProfile): ContextProfileSummary {
     description: profile.description ?? '',
     workspaceInstructionsOff: profile.channels?.workspaceInstructions === OFF,
   }
+}
+
+/**
+ * 根会话档位写入的共享核心步骤(面板路由与 `setRootProfile` 共用):
+ * 先写 `sessions` 记录(有界 LRU),再排期持久化,最后对 live Agent `await applyTo`。
+ * `onRecorded` 在写记录之后、持久化之前执行,供面板路由补 `recordLastUsed`
+ * (服务方法不改工作区默认档位,因此不传)。`applyTo` 的错误原样向上抛,已写记录不回滚。
+ */
+export async function applyRootProfileRecord(
+  store: StateStore,
+  profiles: ProfileRuntime,
+  sessionId: string,
+  profileId: string,
+  live: AgentLike | null | undefined,
+  onRecorded?: () => void,
+): Promise<void> {
+  recordSession(store.state, sessionId, profileId)
+  onRecorded?.()
+  store.persistSoon()
+  if (live) await profiles.applyTo(live, profileId)
 }
 
 /** 代次表只保最近若干会话:与队列共用键,仅在无在途套用的会话上淘汰。 */
@@ -225,6 +256,31 @@ export function createProfilesService(deps: ProfilesServiceDeps): SessionContext
     await enqueueApply(session, () => applyAssignment(session, profile.id, generation, live))
   }
 
+  async function setRootProfile(sessionId: string, profileId: string): Promise<void> {
+    const session = normalizeSessionId(sessionId)
+    if (!session) {
+      throw serviceError('SESSION_CONTEXT_INVALID_ARGS', `setRootProfile 需要非空 sessionId（不超过 ${SESSION_ID_LIMIT} 字符）`)
+    }
+    const requested = typeof profileId === 'string' ? profileId.trim() : ''
+    if (!requested) {
+      throw serviceError('SESSION_CONTEXT_UNKNOWN_PROFILE', '档位不存在:profileId 必须是非空字符串（清除请用 none）')
+    }
+    let target: string
+    if (requested === 'none') {
+      target = 'none'
+    } else {
+      const profile = profiles.profileById(requested)
+      if (!profile) throw serviceError('SESSION_CONTEXT_UNKNOWN_PROFILE', `档位不存在:${requested}`)
+      target = profile.id
+    }
+    const live = kit.agentFor(session)
+    // 子代理的档位由 assign/release 管理:在写根会话记录之前拒绝,避免污染根路径。
+    if (live && kit.isRootAgent(live) === false) {
+      throw serviceError('SESSION_CONTEXT_INVALID_ARGS', '子代理会话的档位必须通过 assign/release 设置')
+    }
+    await applyRootProfileRecord(store, profiles, session, target, live)
+  }
+
   function release(sessionId: string): void {
     const session = normalizeSessionId(sessionId)
     if (!session) return
@@ -239,6 +295,7 @@ export function createProfilesService(deps: ProfilesServiceDeps): SessionContext
     protocolVersion: 1,
     listProfiles,
     assign,
+    setRootProfile,
     release,
     assignmentOf,
     currentProfileOf,

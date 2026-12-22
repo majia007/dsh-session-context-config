@@ -137,7 +137,7 @@ server = 关闭       → 关闭
 
 `cua_run_code` 没有保留名约束，正常情况下随 `cua` 组延迟或关闭；`cua` 组同时覆盖 `ptc` 预设的 `cua` 与程序入口 `cua_run_code`，所以组级「关闭」会把两套预设里的 CUA 一起收回。它由 CUA 通过 `include()` 并进每个 agent 的作用域，宿主不允许同作用域再 `register` 一个同名占位（会报「同一作用域有多个定义」并回滚）；所以本插件正常走宿主的执行宿主视图（`ctx.tools.setHosts`）：在模型声明、查找与执行取定义时返回占位或隐藏，不往 agent 作用域注册同名定义。若组合里启用了执行主机切换插件 `tool-exec-host`，该视图槽位已被它占用，本插件自动降级回旧的注册 / 限制方式：普通全局 / preset 工具照常生效，但由 agent 作用域 `include()` 提供的工具（如 `cua_run_code`）无法延迟或关闭——面板顶部会出「工具状态拦截已降级」说明，这些工具行标为只读并在行下写明原因。卸载 `tool-exec-host` 后自动恢复宿主视图。
 
-工具引导段（`tool:*`）、MCP 服务器指令段（`mcp:<server>` / `mcp:<server>:tools`），以及描述某一族工具的段（`team:policy`、`mcp-resource-servers`、`subagent-roles:catalog`、`browser-use:stagehand-native`、`computer-use:dsh-cua`、`computer-use:cua-driver-native`、`tools:ptc-only` / `tools:sdk`）不单独配置：它们强绑定成员工具的终态（全关闭才移除，延迟不算关闭），由插件自动显示或移除。这些段在「系统提示词」卡里以**只读行**列出，行下可展开「因 tool 注入」明细，逐项看到绑定了哪些工具、各自当前是开启/延迟/关闭，以及本段最终注不注入。`team:policy` 尤其需要这条——它的正文由宿主按「本会话是否开启 Agent Teams」决定、不看工具是否可见，所以协作组关闭时由本插件裁掉，避免模型照着它去调已被隐藏的 `team_task_*`。
+工具引导段（`tool:*`）、MCP 服务器指令段（`mcp:<server>` / `mcp:<server>:tools`），以及描述某一族工具的段（`team:policy`、`mcp-resource-servers`、`browser-use:stagehand-native`、`computer-use:dsh-cua`、`computer-use:cua-driver-native`、`tools:ptc-only` / `tools:sdk`）不单独配置：它们强绑定成员工具的终态（全关闭才移除，延迟不算关闭），由插件自动显示或移除。这些段在「系统提示词」卡里以**只读行**列出，行下可展开「因 tool 注入」明细，逐项看到绑定了哪些工具、各自当前是开启/延迟/关闭，以及本段最终注不注入。`team:policy` 尤其需要这条——它的正文由宿主按「本会话是否开启 Agent Teams」决定、不看工具是否可见，所以协作组关闭时由本插件裁掉，避免模型照着它去调已被隐藏的 `team_task_*`。
 
 `ui:deliverable-file-references` **不绑工具**：它一半是文件链接格式规则（`present` 关掉后仍有用），仍由你单独开关。计划模式的 `plan:policy` / `plan:status` 是规则声明（限制在宿主侧执行），随 `exit_plan_mode` 工具的终态自动注入或移除，不单独配置。
 
@@ -242,7 +242,7 @@ server = 关闭       → 关闭
   - **档位没动人设**（两个槽位都「沿用部署」）→ 插件什么都不注册，独占照旧生效。面板顶部会提示「本档位下的会话只发送 X 这一段，段开关在它里面没有对象」。
   - **档位动了人设**（关掉某个槽位，或勾了覆盖）→ 插件**接管**：按同名注册一段**不带 complete** 的普通段，正文用你的覆盖文本；只覆盖后缘时前缘照抄预设原文一并接管（否则覆盖不生效）。代价是独占语义消失——原本被压制的段**全部回来**，面板会再给一条提示说明这件事。把人设两个槽位都恢复成「沿用部署」即回到独占。
 - 其它段按宿主 `order` 排列（`harness:identity` 在 -1000，人设前缀 0，人设后缘 10200 等）。段顺序由宿主固定，面板只能包含 / 排除。
-- **受保护段**：人设与附加规则段由专用开关控制；配套段（`tool:*`、`mcp:<server>`、`team:policy`、`mcp-resource-servers`、`subagent-roles:catalog`、`browser-use:stagehand-native`、`computer-use:dsh-cua`、`computer-use:cua-driver-native`、`tools:ptc-only` / `tools:sdk`，以及 `linear` / `notion` / `tencent-docs` 这类**按 MCP server 名注册**的连接器指令段）随成员工具 / server 状态自动出现或移除，以只读行列出（带「因 tool 注入」明细），不提供开关。
+- **受保护段**：人设与附加规则段由专用开关控制；配套段（`tool:*`、`mcp:<server>`、`team:policy`、`mcp-resource-servers`、`browser-use:stagehand-native`、`computer-use:dsh-cua`、`computer-use:cua-driver-native`、`tools:ptc-only` / `tools:sdk`，以及 `linear` / `notion` / `tencent-docs` 这类**按 MCP server 名注册**的连接器指令段）随成员工具 / server 状态自动出现或移除，以只读行列出（带「因 tool 注入」明细），不提供开关。
 - **交付物段（`ui:deliverable-file-references`）随 `present` 换正文**：`present` 可用时注入宿主原文；`present` 被隐藏时该段**保留**，但正文换成只讲文件链接格式的版本（逐句裁剪宿主原文，去掉所有「用 present 交付」的指令）。链接格式规则在不能交付文件时仍然有用，所以不整段删。该段行下另有一枚缩进子开关「Windows 路径说明」（档位字段 `windowsPathNote`，**默认开启**）：开启且系统为 Windows 时，两个分支都在段末尾追加同一句路径纠正——链接目标直接写盘符绝对路径，行号写在尖括号内（如 `[file.tsx](<D:\path\to\file.tsx:20>)`），不要在盘符前加前导斜杠；宿主示例是 POSIX 形态，照抄会拼出点不开的 `/D:/...`。段本身关掉时子开关一并禁用。
 - **计划模式两段**（`plan:policy` / `plan:status`）由计划模式驱动、不绑工具；本档位把 `exit_plan_mode` 隐藏时，这两行的说明里会提示「进入计划模式后只能用 `/plan off` 退出」。
 - **条件段**（计划模式、PTC、浏览器 / Computer Use、MCP 资源服务器等）出现时才生效，但**一律常显**：条件未触发、或提供它的插件没装载时也占一行，标「当前未出现」，方便提前配置或重新开启。新版本或第三方插件注册的新段会按原始 name 自动列出。
@@ -305,7 +305,7 @@ server = 关闭       → 关闭
 
 ## 子代理的显式指派（Host 服务 `sessionContextProfiles`）
 
-默认子代理不套用档位。其它插件（如「工作台配置」的 `session_spawn`）可以通过本插件对外提供的 Host 服务 **`sessionContextProfiles`** 把某个子代理显式指派到档位；被指派的子代理按该档位运行，未指派子代理与根会话的既有行为不变。本插件的配置面板不提供给子代理切档位：`POST /session-context-config/api/session` 遇到 live 的子代理会话会直接返回 400 `{ ok: false, error: '子代理会话的档位由显式指派决定，不能直接切换' }`，不写会话记录与工作区默认档位；没有 live Agent 的会话保持旧行为，GET 不变。
+默认子代理不套用档位。其它插件（如「工作台配置」的 `session_spawn`）可以通过本插件对外提供的 Host 服务 **`sessionContextProfiles`** 把某个子代理显式指派到档位，或用 `setRootProfile` 为根会话设置/清除档位；被指派的子代理按该档位运行，未指派子代理与未设置根档位的根会话维持原有行为。本插件的配置面板不提供给子代理切档位：`POST /session-context-config/api/session` 遇到 live 的子代理会话会直接返回 400 `{ ok: false, error: '子代理会话的档位由显式指派决定，不能直接切换' }`，不写会话记录与工作区默认档位；没有 live Agent 的会话保持旧行为，GET 不变。
 
 服务由 `ctx.provide('sessionContextProfiles', api)` 注册，协议 v1（消费方按可选服务接入、校验 `protocolVersion === 1` 与方法类型，服务缺失时自行降级）：
 
@@ -313,14 +313,17 @@ server = 关闭       → 关闭
 |---|---|
 | `listProfiles(): ContextProfileSummary[]` | 按状态文件 `profiles` 数组顺序返回全部档位摘要（不含 `none`）。摘要是 `{ id, name, description, workspaceInstructionsOff }`：`description` 缺失时为空串，`workspaceInstructionsOff` 表示该档位 `channels.workspaceInstructions === 'off'` |
 | `assign(sessionId, profileId): Promise<void>` | 去空白校验非空（sessionId 最长 256 字符，`__proto__` 等非法键/值拒绝）后写 `assignments`（LRU 有界）并防抖落盘；该 sessionId 有 live 根会话时在写指派之前直接拒绝（`code = 'SESSION_CONTEXT_INVALID_ARGS'`，冷会话/未创建会话仍可预指派）；若已有 live 子代理 Agent，先注册通道过滤器再立即套用该档位（`applyTo` 抛错原样抛给调用方，**不回滚**已落盘的指派）。同一会话的并发 assign 按调用序串行、后一次是终态；assign 在 `applyTo` 期间被 `release`/LRU 淘汰取代时，旧套用恢复后会撤销刚套上的运行时且不留 `applied`。空/非法参数抛带 `code = 'SESSION_CONTEXT_INVALID_ARGS'` 的 Error，档位不存在或为 `none` 抛 `code = 'SESSION_CONTEXT_UNKNOWN_PROFILE'` |
+| `setRootProfile(sessionId, profileId): Promise<void>` | 为根会话设置/清除档位：sessionId 走与 `assign` 相同的归一化（空/超长/`__proto__` 抛 `SESSION_CONTEXT_INVALID_ARGS`）；`profileId` 只能是已有档位 id 或 `'none'`（去空白后为空、非字符串或不存在均抛 `SESSION_CONTEXT_UNKNOWN_PROFILE`）。写 `sessions` 记录（有界 LRU）并防抖落盘，**不更新工作区默认档位**（不改 `lastUsedId` / `lastUsedByWorkspace`）。该 sessionId 有 live 根 Agent 时立即 `applyTo`（失败原样抛给调用方，**记录不回滚**）；live 非根子代理在写记录前拒绝（`SESSION_CONTEXT_INVALID_ARGS`，子代理档位走 `assign`/`release`）；冷会话/未创建会话只写记录，之后 `agent/created` 照旧按记录套用。`'none'` 写记录而不是删除，表示清除（`currentProfileOf` 返回 null） |
 | `release(sessionId): void` | 清掉持久指派并防抖落盘（同步生效，同时使该会话在途 assign 失效）；若该 sessionId 有 live 子代理，立即撤销运行时套用（工具表、人设、段/上下文与通道过滤器恢复原状；环境事实与附加规则段保留，附加规则改回跟随所属根会话）。不动根会话 |
 | `assignmentOf(sessionId): string \| null` | 只读有效显式指派（去空白、键安全、档位仍存在于 `profiles`）；不回退根 `sessions` 记录 |
 | `currentProfileOf(sessionId): ContextProfileSummary \| null` | 当前生效档位摘要：按「已套用（applied）> 有效显式指派（assignments）> 根 `sessions` 记录」依次取第一个非空、非 `none` 且存在于 `profiles` 的档位；坏 applied（空串/已删档位）会被跳过并继续回退，不是被它截断 |
 
 - 被显式指派的子代理按档位套用**工具表、人设、段/上下文开关、通道过滤与附加规则**；未指派子代理维持原状（附加规则沿 `parentSession` 跟随所属根会话的档位，解析不到时回落顶层 `baseline`）。
-- 根会话的档位不能经该服务指派：`assign` 遇到 live 根会话直接抛 `SESSION_CONTEXT_INVALID_ARGS`，不写 `assignments`、不动根运行时；冷会话（尚无 live Agent）仍可先预指派。
+- `assign` 不能用于根会话：遇到 live 根会话直接抛 `SESSION_CONTEXT_INVALID_ARGS`，不写 `assignments`、不动根运行时；冷会话（尚无 live Agent）仍可先预指派。需要设置根会话档位时用 `setRootProfile`（见上表）。
+- 根会话的档位设置有两处入口：配置面板的 `POST /session-context-config/api/session` 会同时记住该工作区的默认档位；对外服务的 `setRootProfile` 只写该会话的 `sessions` 记录，不改工作区默认档位，也不动 `assignments`（`assignmentOf` 不变）。
+- `setRootProfile` 是协议 v1 的**增量方法**：`protocolVersion` 仍为 1，旧消费方按原有方法集合使用不受影响；新消费方调用前按 `typeof service.setRootProfile === 'function'` 特性探测，方法缺失时按服务不可用降级（不要假定协议 v1 一定带这个方法）。
 - 持久指派只在 `release()` 或 LRU 淘汰时清除：`agent/disposed` 只释放运行时，同 id resume 时重新套用；LRU 淘汰等价 release（被挤掉的 live 子代理同样撤销运行时套用，并取消其尚未落地的在途 assign）。
-- 失败语义：`applyTo` 在注册阶段抛错会按注册逆序撤销本次已注册的占位、restrict、人设/上下文等（不把 `applied` 更新成半套），错误原样抛给调用方；已写入的 `assignments` 不回滚，需调用方决定是否 `release`，之后同一会话的 assign 队列仍可继续使用。
+- 失败语义：`applyTo` 在注册阶段抛错会按注册逆序撤销本次已注册的占位、restrict、人设/上下文等（不把 `applied` 更新成半套），错误原样抛给调用方；已写入的 `assignments` / `sessions` 记录不回滚，需调用方决定是否处理，之后同一会话的 assign 队列仍可继续使用。
 - 仍是根专属的行为：工作区默认档位、fork 认亲、根面板 `live` 列表、输出截断自动续轮、从面板直接切换 live 子代理档位（拒绝）。
 
 ## 数据
@@ -358,7 +361,7 @@ server = 关闭       → 关闭
 | `GET /session-context-config/api/assemble?id=` | 干跑一次装配：工具数、原始 / 占位字符总量、段与上下文正文、请求准入复核后的上下文名单 |
 | `POST /session-context-config/api/translate` | 按需翻译一段工具描述（`{text}` → `{ok, zh}`），仅供面板显示 |
 
-全部先过宿主 connection 信任栅栏（Host / Origin / 浏览器会话认证；宿主没有该服务时回退回环 Host 校验）；POST 只接受 `application/json`。`/api/state` 的快照还带 `defaults`（当前插件版本的内置预设）、`channelsByProfile`、`observedChannelsByProfile`、`live`、`mcpServers`（宿主 MCP server 名单）、`unboundSections`（未登记的配套段告警）、`sectionSources`（段来源检测的自报告）与 `diagnostics`。此外本插件对外提供 Host 服务 `sessionContextProfiles`（`ctx.provide`，协议 v1），供其它插件指派/释放子代理档位，见「子代理的显式指派」。
+全部先过宿主 connection 信任栅栏（Host / Origin / 浏览器会话认证；宿主没有该服务时回退回环 Host 校验）；POST 只接受 `application/json`。`/api/state` 的快照还带 `defaults`（当前插件版本的内置预设）、`channelsByProfile`、`observedChannelsByProfile`、`live`、`mcpServers`（宿主 MCP server 名单）、`unboundSections`（未登记的配套段告警）、`sectionSources`（段来源检测的自报告）与 `diagnostics`。此外本插件对外提供 Host 服务 `sessionContextProfiles`（`ctx.provide`，协议 v1），供其它插件指派/释放子代理档位与为根会话设置档位，见「子代理的显式指派」。
 
 ## 已知限制
 

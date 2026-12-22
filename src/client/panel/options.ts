@@ -185,7 +185,6 @@ export const SECTION_OPTIONS: SectionOption[] = [
     order: 0,
     persona: 'prefix',
   },
-  { name: 'subagent-roles:catalog', label: '子代理角色目录', desc: 'explore / reviewer / general 三个角色的用途与限制；随 subagent 工具的终态自动注入或移除，不单独配置。', group: 'host', order: 300, companion: true },
   { name: 'context:file-reference', label: '文件引用规则', desc: '@ 路径、相对/绝对路径、目录尾斜杠等读法说明。', group: 'host', order: 900 },
   { name: 'ui:deliverable-file-references', label: '文件展示与链接规则', desc: 'present 的使用时机、图片/文件链接格式、Markdown 路径写法。', group: 'host', order: 9000 },
   { name: 'harness:source', label: 'DSH 源码 checkout 说明', desc: '说明 checkout 路径与当前工作目录是两回事；对应快照路径在快照卡另有开关。', group: 'host', order: 10000 },

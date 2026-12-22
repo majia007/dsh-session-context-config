@@ -320,7 +320,7 @@ export function deferSaving(definition: ToolDefinitionLike, summary: string): nu
  * 这个工具值不值得延迟:占位必须比完整定义省出**超过标记成本**的 token。
  *
  * 实测(会话语料里 128 份真实定义):`job_list` 35 → 41、`schedule_view` 39 → 43、
- * `team_task_get` 59 → 61,延迟是净亏;`web_fetch` / `revoke_plan_grants` 这类只省 1~2 token,
+ * `team_task_get` 59 → 61,延迟是净亏;`web_fetch` 这类只省 1~2 token,
  * 也抵不掉标记成本。这类工具照配置记成「延迟」,但落地时直接注入完整定义——
  * 占位存在的意义是省上下文,省不动就不该多花。
  */

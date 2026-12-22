@@ -115,7 +115,6 @@ const snapshot = {
     // 空文本段不进目录(与 /api/state 的过滤一致)。text 是面板 title 的来源。
     { name: 'harness:identity', chars: 48, text: 'You are an AI agent powered by DeepSeek Harness.' },
     { name: 'deployment:persona-prefix', chars: 20, text: '部署人设前缀' },
-    { name: 'subagent-roles:catalog', chars: 420, text: '子代理角色目录正文' },
     { name: 'context:file-reference', chars: 300, text: '文件引用规则正文' },
     { name: 'tool:read', chars: 150, text: 'read 工具引导正文' },
     { name: 'tool:write', chars: 100, text: 'write 工具引导正文' },
@@ -485,7 +484,6 @@ check('再打开恢复自动注入条目并记住偏好',
 
 const expectedOrder = [  'harness:identity',
   'deployment:persona-prefix',
-  'subagent-roles:catalog',
   'plan:policy',
   'plan:status',
   'team:policy',

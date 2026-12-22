@@ -17,9 +17,9 @@ import test from 'node:test'
 
 import { apply } from '../src/index.ts'
 import { BASELINE_TEXT } from '../src/baseline.ts'
-import { ASSIGNMENTS_LIMIT, VERSION } from '../src/host/constants.ts'
+import { ASSIGNMENTS_LIMIT, SESSIONS_LIMIT, VERSION } from '../src/host/constants.ts'
 import { createProfilesService } from '../src/host/profiles-service.ts'
-import { defaultState, normalizeState, recordAssignment, releaseAssignment, SESSION_ID_LIMIT } from '../src/host/state.ts'
+import { defaultState, normalizeState, recordAssignment, releaseAssignment, SESSION_ID_LIMIT, workspaceKey } from '../src/host/state.ts'
 
 /** 等条件成立再断言(与 session-decision.test.mjs 同一套口径,避开 400ms 防抖抖动)。 */
 async function waitFor(check, ms = 4000) {
@@ -305,6 +305,34 @@ function setupHost() {
   const service = host.provided.get('sessionContextProfiles')
   assert.ok(service, 'apply 必须通过 ctx.provide 注册 sessionContextProfiles 服务')
   return { host, service }
+}
+
+/** 直接构造服务用的假运行时:记录 applyTo 与 persistSoon 调用,便于断言「没有调用」。 */
+function directService(state, { liveAgents = {}, isRootAgent } = {}) {
+  const calls = { applied: [], persisted: 0 }
+  const service = createProfilesService({
+    store: { state, persistSoon: () => { calls.persisted += 1 } },
+    profiles: {
+      applied: new Map(),
+      profileById: (id) => state.profiles.find((profile) => profile.id === id) ?? null,
+      applyTo: async (agent, id) => {
+        calls.applied.push({ agent, profileId: id })
+      },
+      release: () => {},
+    },
+    kit: {
+      agentFor: (id) => liveAgents[id] ?? null,
+      isRootAgent: (agent) => (isRootAgent ? isRootAgent(agent) : (agent?.session?.header?.origin ?? null) !== 'subagent'),
+    },
+    ensureChannelFilter: () => {},
+    releaseChannelFilter: () => {},
+  })
+  return { service, calls }
+}
+
+/** 直接构造服务用的状态:带内置 profiles() 与可选覆盖。 */
+function serviceState(overrides = {}) {
+  return { ...defaultState(), profiles: profiles(), ...overrides }
 }
 
 // ---------------------------------------------------------------------------
@@ -1064,4 +1092,208 @@ test('live 重指派到注册阶段抛错的档位:半注册项全部撤销、ap
     assert.equal(sub.sections.find((record) => record.section.name === 'deployment:persona-prefix' && !record.disposed)?.section.text, '子代理人设')
     assert.equal(service.currentProfileOf('sub-live')?.id, 'sub-prof')
   })
+})
+
+// ---------------------------------------------------------------------------
+// setRootProfile:根会话档位写入(协议 v1 增量方法)
+// ---------------------------------------------------------------------------
+
+test('setRootProfile:冷会话写 sessions 记录并防抖落盘,无 live 时不调 applyTo,不改工作区默认档位', async () => {
+  const workspace = workspaceKey('D:/work/a')
+  await withHome({
+    profiles: profiles(),
+    lastUsedId: 'plain-prof',
+    lastUsedByWorkspace: { [workspace]: 'plain-prof' },
+  }, async (home) => {
+    const { service } = setupHost()
+    assert.equal(service.protocolVersion, 1, '新增方法不改变协议版本')
+    assert.equal(typeof service.setRootProfile, 'function')
+    await service.setRootProfile('cold-root', 'root-prof')
+    assert.equal(service.currentProfileOf('cold-root')?.id, 'root-prof')
+    assert.equal(service.assignmentOf('cold-root'), null, '不写显式指派')
+    await waitFor(() => readStateFile(home).sessions['cold-root'] === 'root-prof')
+    const saved = readStateFile(home)
+    assert.equal(saved.lastUsedId, 'plain-prof', '不改全局默认档位')
+    assert.deepEqual(saved.lastUsedByWorkspace, { [workspace]: 'plain-prof' }, '不改工作区默认档位')
+    assert.deepEqual(saved.assignments, {})
+  })
+
+  // 没有 live Agent:只写记录并排期落盘,不调用 applyTo。
+  const state = serviceState()
+  const { service, calls } = directService(state)
+  await service.setRootProfile('cold-direct', 'sub-prof')
+  assert.equal(state.sessions['cold-direct'], 'sub-prof')
+  assert.equal(calls.persisted, 1, 'persistSoon 被调用一次')
+  assert.deepEqual(calls.applied, [], '无 live Agent 不调用 applyTo')
+  assert.equal(service.currentProfileOf('cold-direct')?.id, 'sub-prof')
+})
+
+test('setRootProfile:live 根 Agent 写记录并立即 applyTo,currentProfileOf 反映设定档位', async () => {
+  await withHome({ profiles: profiles(), sessions: { 'root-live': 'plain-prof' } }, async (home) => {
+    const { host, service } = setupHost()
+    const created = await createdOf(host)
+    const root = createAgent(host, 'root-live', { cwd: 'D:/work/a' })
+    await created({ agent: root.agent })
+    assert.deepEqual(root.restricts, [], '初始 plain-prof 不隐藏工具')
+
+    await service.setRootProfile('root-live', 'root-prof')
+
+    assert.deepEqual(root.restricts.filter((record) => !record.disposed).map((record) => record.filter), [{ deny: ['pwsh'] }])
+    assert.equal(service.currentProfileOf('root-live')?.id, 'root-prof')
+    assert.equal(service.assignmentOf('root-live'), null)
+    await waitFor(() => readStateFile(home).sessions['root-live'] === 'root-prof')
+    const saved = readStateFile(home)
+    assert.equal(saved.lastUsedId, 'none', 'setRootProfile 不改全局默认档位')
+    assert.deepEqual(saved.lastUsedByWorkspace, {}, 'setRootProfile 不改工作区默认档位')
+  })
+})
+
+test('setRootProfile:live 非根子代理拒绝,不写 sessions、不落盘、不 applyTo', async () => {
+  await withHome({ profiles: profiles() }, async (home) => {
+    const { host, service } = setupHost()
+    const created = await createdOf(host)
+    const sub = createAgent(host, 'sub-live', { origin: 'subagent', parentSession: 'root' })
+    await created({ agent: sub.agent })
+
+    await assert.rejects(service.setRootProfile('sub-live', 'sub-prof'), (error) => {
+      assert.equal(error.code, 'SESSION_CONTEXT_INVALID_ARGS')
+      assert.ok(error instanceof Error)
+      return true
+    })
+    assert.equal(service.currentProfileOf('sub-live'), null)
+    assert.deepEqual(sub.restricts, [], '拒绝时不套用档位')
+    // 经过一个防抖窗口后确认没有被拒绝的调用排期落盘。
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    assert.equal('sub-live' in (readStateFile(home).sessions ?? {}), false, '拒绝时不得写 sessions 记录')
+  })
+
+  // 直接断言 persistSoon 与 applyTo 都没被调用。
+  const state = serviceState()
+  const sub = { sessionId: 'sub-direct', session: { id: 'sub-direct', header: { origin: 'subagent', parentSession: 'root' } } }
+  const { service, calls } = directService(state, { liveAgents: { 'sub-direct': sub } })
+  await assert.rejects(service.setRootProfile('sub-direct', 'sub-prof'), (error) => error.code === 'SESSION_CONTEXT_INVALID_ARGS')
+  assert.deepEqual(state.sessions, {})
+  assert.equal(calls.persisted, 0, '拒绝时不调用 persistSoon')
+  assert.deepEqual(calls.applied, [], '拒绝时不调用 applyTo')
+  assert.equal(service.assignmentOf('sub-direct'), null)
+})
+
+test('setRootProfile:非法 sessionId 抛 INVALID_ARGS,未知/空/非字符串 profileId 抛 UNKNOWN_PROFILE,且不写记录', async () => {
+  const state = serviceState()
+  const { service, calls } = directService(state)
+  const expectCode = async (sessionId, profileId, code) => {
+    await assert.rejects(service.setRootProfile(sessionId, profileId), (error) => {
+      assert.equal(error.code, code)
+      assert.ok(error instanceof Error)
+      return true
+    })
+  }
+  await expectCode('s1', 'ghost', 'SESSION_CONTEXT_UNKNOWN_PROFILE')
+  await expectCode('s1', '', 'SESSION_CONTEXT_UNKNOWN_PROFILE')
+  await expectCode('s1', '   ', 'SESSION_CONTEXT_UNKNOWN_PROFILE')
+  await expectCode('s1', 42, 'SESSION_CONTEXT_UNKNOWN_PROFILE')
+  await expectCode('s1', null, 'SESSION_CONTEXT_UNKNOWN_PROFILE')
+  await expectCode('', 'root-prof', 'SESSION_CONTEXT_INVALID_ARGS')
+  await expectCode('   ', 'root-prof', 'SESSION_CONTEXT_INVALID_ARGS')
+  await expectCode('__proto__', 'root-prof', 'SESSION_CONTEXT_INVALID_ARGS')
+  await expectCode('s'.repeat(SESSION_ID_LIMIT + 1), 'root-prof', 'SESSION_CONTEXT_INVALID_ARGS')
+  assert.deepEqual(state.sessions, {}, '校验失败不写记录')
+  assert.equal(calls.persisted, 0)
+  assert.deepEqual(calls.applied, [])
+  assert.equal(service.currentProfileOf('s1'), null)
+})
+
+test("setRootProfile('none') 清除记录:sessions 写成 none、currentProfileOf 返回 null", async () => {
+  await withHome({ profiles: profiles(), sessions: { 'root-clear': 'root-prof' } }, async (home) => {
+    const { host, service } = setupHost()
+    const created = await createdOf(host)
+    const root = createAgent(host, 'root-clear', {})
+    await created({ agent: root.agent })
+    assert.deepEqual(root.restricts.filter((record) => !record.disposed).map((record) => record.filter), [{ deny: ['pwsh'] }])
+    assert.equal(service.currentProfileOf('root-clear')?.id, 'root-prof')
+
+    await service.setRootProfile('root-clear', 'none')
+
+    assert.equal(root.restricts.every((record) => record.disposed), true, '清除时撤销 live 根 Agent 的运行时套用')
+    assert.equal(service.currentProfileOf('root-clear'), null)
+    await waitFor(() => readStateFile(home).sessions['root-clear'] === 'none')
+    assert.equal(service.assignmentOf('root-clear'), null)
+
+    // 冷会话写 none:只写记录,currentProfileOf 同样返回 null。
+    await service.setRootProfile('cold-none', 'none')
+    assert.equal(service.currentProfileOf('cold-none'), null)
+    await waitFor(() => readStateFile(home).sessions['cold-none'] === 'none')
+  })
+})
+
+test('setRootProfile:不改 lastUsedId 与 lastUsedByWorkspace(与面板切换不同)', async () => {
+  const workspace = workspaceKey('D:/work/a')
+  await withHome({
+    profiles: profiles(),
+    lastUsedId: 'plain-prof',
+    lastUsedByWorkspace: { [workspace]: 'plain-prof' },
+    sessions: { 'root-live': 'plain-prof' },
+  }, async (home) => {
+    const { host, service } = setupHost()
+    const created = await createdOf(host)
+    const root = createAgent(host, 'root-live', { cwd: 'D:/work/a' })
+    await created({ agent: root.agent })
+
+    await service.setRootProfile('root-live', 'root-prof')
+    await waitFor(() => readStateFile(home).sessions['root-live'] === 'root-prof')
+    let saved = readStateFile(home)
+    assert.equal(saved.lastUsedId, 'plain-prof', 'live 根路径不改全局默认档位')
+    assert.deepEqual(saved.lastUsedByWorkspace, { [workspace]: 'plain-prof' }, 'live 根路径不改工作区默认档位')
+
+    await service.setRootProfile('cold-root', 'sub-prof')
+    await waitFor(() => readStateFile(home).sessions['cold-root'] === 'sub-prof')
+    saved = readStateFile(home)
+    assert.equal(saved.lastUsedId, 'plain-prof', '冷会话路径不改全局默认档位')
+    assert.deepEqual(saved.lastUsedByWorkspace, { [workspace]: 'plain-prof' }, '冷会话路径不改工作区默认档位')
+    assert.equal(service.currentProfileOf('root-live')?.id, 'root-prof')
+    assert.equal(service.currentProfileOf('cold-root')?.id, 'sub-prof')
+  })
+})
+
+test('setRootProfile:sessions 记录按 SESSIONS_LIMIT 有界,超限淘汰最旧', async () => {
+  const state = serviceState()
+  const { service, calls } = directService(state)
+  for (let index = 0; index < SESSIONS_LIMIT; index += 1) {
+    await service.setRootProfile(`s-${String(index).padStart(4, '0')}`, 'root-prof')
+  }
+  assert.equal(Object.keys(state.sessions).length, SESSIONS_LIMIT)
+  await service.setRootProfile('s-overflow', 'sub-prof')
+  assert.equal(Object.keys(state.sessions).length, SESSIONS_LIMIT)
+  assert.equal(state.sessions['s-0000'], undefined, '超限淘汰最旧')
+  assert.equal(state.sessions['s-0001'], 'root-prof', '保留较新的记录')
+  assert.equal(state.sessions['s-overflow'], 'sub-prof')
+  assert.equal(service.currentProfileOf('s-0000'), null)
+  assert.equal(service.currentProfileOf('s-overflow')?.id, 'sub-prof')
+  assert.equal(calls.persisted, SESSIONS_LIMIT + 1)
+})
+
+test('setRootProfile:applyTo 抛错原样向上传播,记录保留不回滚', async () => {
+  await withHome({ profiles: profiles() }, async (home) => {
+    const { host, service } = setupHost()
+    const broken = createAgent(host, 'broken-root', {})
+    broken.agent.ctx = null
+
+    await assert.rejects(service.setRootProfile('broken-root', 'root-prof'), /agent 没有可用的 ctx/)
+    assert.equal(service.currentProfileOf('broken-root')?.id, 'root-prof', '记录已写入(applied 未更新时回落 sessions)')
+    assert.equal(service.assignmentOf('broken-root'), null)
+    await waitFor(() => readStateFile(home).sessions['broken-root'] === 'root-prof')
+  })
+})
+
+test('setRootProfile:只写根 sessions 记录,assignments 与 assignmentOf 不受影响,currentProfileOf 反映设定档位', async () => {
+  const state = serviceState({ assignments: { 'sub-existing': 'sub-prof' } })
+  const { service, calls } = directService(state)
+  await service.setRootProfile('root-x', 'root-prof')
+  assert.deepEqual(state.assignments, { 'sub-existing': 'sub-prof' }, '不碰 assignments')
+  assert.equal(service.assignmentOf('root-x'), null, '不写显式指派')
+  assert.equal(service.assignmentOf('sub-existing'), 'sub-prof')
+  assert.equal(service.currentProfileOf('root-x')?.id, 'root-prof')
+  assert.equal(service.currentProfileOf('sub-existing')?.id, 'sub-prof')
+  assert.equal(calls.persisted, 1)
+  assert.deepEqual(calls.applied, [])
 })

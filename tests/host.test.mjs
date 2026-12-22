@@ -169,14 +169,16 @@ test('计划模式两段强绑定 exit_plan_mode：工具终态关闭即撤回�
   // 旧状态里残留的 sections 键由 normalizeSections 剪掉(配套段不单独配置),见 state 归一化用例。
 })
 
-test('配套段成员表：资源工具 / 子代理角色 / PTC / cua 按终态，前缀成员按真实工具名', () => {
+test('配套段成员表：资源工具 / PTC / cua 按终态，前缀成员按真实工具名', () => {
   const base = { groups: {}, servers: {}, tools: {}, sections: {} }
   // MCP 资源段:正文点名三个共享资源工具,三个都关才移除。
   assert.equal(hiddenCompanionSection({ ...base, groups: { mcp: 'off' } }, 'mcp-resource-servers'), true)
   assert.equal(hiddenCompanionSection({ ...base, tools: { read_mcp_resource: 'off' } }, 'mcp-resource-servers'), false)
-  // 第三方子代理角色目录:跟 subagent 族。
-  assert.equal(hiddenCompanionSection({ ...base, groups: { delegation: 'off' } }, 'subagent-roles:catalog'), true)
-  assert.equal(hiddenCompanionSection({ ...base, tools: { subagent: 'force' }, groups: { delegation: 'off' } }, 'subagent-roles:catalog'), false)
+  // workspace-mods 会话创建类共享目录段:create/spawn/update 任一开启或延迟都保留,全关才撤回。
+  assert.equal(hiddenCompanionSection(base, 'workspace-mods:session-catalog'), false)
+  assert.equal(hiddenCompanionSection({ ...base, tools: { session_update: 'off' } }, 'workspace-mods:session-catalog'), false)
+  assert.equal(hiddenCompanionSection({ ...base, tools: { session_create: 'off', session_spawn: 'off', session_update: 'defer' } }, 'workspace-mods:session-catalog'), false, '延迟不算隐藏')
+  assert.equal(hiddenCompanionSection({ ...base, tools: { session_create: 'off', session_spawn: 'off', session_update: 'off' } }, 'workspace-mods:session-catalog'), true)
   // PTC:run_code 是程序入口,按功能归 other 组;但它同时是宿主保留名——档位关不掉它
   // (effectiveState 早退返回「开启」),所以 other 关掉、甚至把它记成 off/defer,引导段都不撤回:
   // 工具还在请求里,讲它用法的段就不能先没。
@@ -213,7 +215,7 @@ test('配套段成员表：资源工具 / 子代理角色 / PTC / cua 按终态�
 test('配套段名字口径：Host 与 Client 共用一份，面板列成只读行', () => {
   for (const name of [
     'tool:read', 'mcp:demo', 'mcp:demo:tools', 'team:policy',
-    'mcp-resource-servers', 'subagent-roles:catalog',
+    'mcp-resource-servers', 'workspace-mods:session-catalog',
     'browser-use:stagehand-native', 'computer-use:cua-driver-native',
     'computer-use:dsh-cua', 'tools:ptc-only', 'tools:sdk', 'plan:policy', 'plan:status',
   ]) {

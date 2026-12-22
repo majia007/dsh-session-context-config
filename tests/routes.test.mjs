@@ -448,7 +448,7 @@ test('snapshot:live 用 applied 区分「套了档位」与「只是有记录」
 })
 
 test('切换档位按会话工作区记住默认档位', async () => {
-  const { routes, state } = harness()
+  const { routes, state, applyCalls } = harness()
   const request = {
     method: 'POST',
     url: 'http://127.0.0.1:29697/session-context-config/api/session',
@@ -476,6 +476,9 @@ test('切换档位按会话工作区记住默认档位', async () => {
   assert.equal(state.lastUsedByWorkspace[workspaceKey('D:/work/a')], 'standard')
   assert.equal(state.lastUsedId, 'standard')
   assert.equal(state.sessions.s1, 'standard')
+  // 面板路由仍走共享 helper 的「记录 → 工作区默认 → 持久化 → 套用」：live 会话立即 applyTo。
+  assert.equal(applyCalls.length, 1)
+  assert.equal(applyCalls[0].profileId, 'standard')
 })
 
 test('session 状态与干跑预览:宿主保留名标 readonly,状态恒为开启', async () => {

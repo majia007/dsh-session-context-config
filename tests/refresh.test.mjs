@@ -3,7 +3,7 @@
  *
  * 宿主的每个 step 有一份按「定义 + 注册」对象身份比对的准入集:工具表变化后如果
  * 整份 release→重注册,该 step 内所有延迟工具都会报 unknown tool(真机现场:
- * governance 重载触发 tools/change,去抖落在下一步,plugin_manager 与
+ * 插件重载触发 tools/change,去抖落在下一步,plugin_manager 与
  * cordis_inspect_query 连续两次 UNKNOWN_TOOL,再下一步自愈)。
  *
  * 这里用最小假 ctx 固定住「未变化的工具不得重新注册」这条契约。
@@ -234,7 +234,7 @@ test('工具表变化只增量刷新:已注册的延迟工具保持原定义对�
     // 非延迟工具(read)不注册占位。
     assert.equal(fake.registerCalls.some((definition) => definition.name === 'read'), false)
 
-    // 模拟 governance 重载:工具表新增一个 devtools 组的延迟工具。
+    // 模拟插件重载:工具表新增一个 devtools 组的延迟工具。
     host.state.definitions = [tool('plugin_manager'), tool('read'), tool('cordis_inspect_query')]
     for (const hook of host.events.get('tools/change') ?? []) hook.listener()
     await tick()

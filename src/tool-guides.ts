@@ -57,8 +57,10 @@ export const COMPANION_SECTION_MEMBERS: Record<string, string[]> = {
   'plan:status': ['exit_plan_mode'],
   // 正文点名三个共享资源工具；MCP 组/server 关闭后它们不可用，正文留着就是死指令。
   'mcp-resource-servers': ['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource'],
-  // 第三方 dsh-subagent-roles 的角色目录：讲 subagent / subagent_fork 三个角色的用途与限制。
-  'subagent-roles:catalog': ['subagent', 'subagent_fork'],
+  // workspace-mods 的会话创建类工具共享目录段：agent 预设 / 会话档位 / 具名子代理配置
+  // 目录只注入一节，正文由工具侧按在场工具分支（具名目录只对 session_spawn、预设目录
+  // 只对 create/spawn）；三者任一开启或延迟都保留，全关才撤回。
+  'workspace-mods:session-catalog': ['session_create', 'session_spawn', 'session_update'],
   // 工具名按浏览器方法动态生成（stagehand_<method>），只能按前缀匹配。
   'browser-use:stagehand-native': ['stagehand_*'],
   // 两个 CUA 引导段分属内置 dsh-cua 与 experimental cua-driver-native；成员都落 cua 组，
@@ -68,8 +70,8 @@ export const COMPANION_SECTION_MEMBERS: Record<string, string[]> = {
   // PTC：run_code 是程序入口；正文由「本步是否声明 PTC 根」决定，与 run_code 可见性同源。
   'tools:ptc-only': ['run_code'],
   'tools:sdk': ['run_code'],
-  // 未收录：`subagent_oar`（实验包，桌面组合里没装载；它是独立变体，是否同样受角色目录
-  // 约束未验证。漏收的代价只是「subagent 与 subagent_fork 都关时多留一段」，比误删安全）。
+  // 未收录：`subagent_oar`（实验包，桌面组合里没装载；它是独立变体，是否需要同样绑定未验证）。
+  // 漏收的代价有限，比误删安全。
 }
 
 /** 该段是否有前缀成员（`前缀*`）。Host 只在命中时才去枚举真实工具名。 */
