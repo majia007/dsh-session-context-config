@@ -79,6 +79,8 @@ export interface ProfilesServiceDeps {
   ensureChannelFilter(agent: AgentLike | undefined | null): void
   /** 撤销某 agent 的通道过滤器(只在该 sessionId 仍由同一 agent 持有时生效)。 */
   releaseChannelFilter(agent: AgentLike | undefined | null): void
+  /** release / LRU 淘汰撤销显式指派后触发,供上层同步重评自动继承。 */
+  onReleased?(agent: AgentLike): void
 }
 
 type ProfilesServiceErrorCode = 'SESSION_CONTEXT_INVALID_ARGS' | 'SESSION_CONTEXT_UNKNOWN_PROFILE'
@@ -122,7 +124,7 @@ export async function applyRootProfileRecord(
 const SESSION_GENERATION_LIMIT = 2048
 
 export function createProfilesService(deps: ProfilesServiceDeps): SessionContextProfilesApi {
-  const { store, profiles, kit, ensureChannelFilter, releaseChannelFilter } = deps
+  const { store, profiles, kit, ensureChannelFilter, releaseChannelFilter, onReleased } = deps
   const generations = new Map<string, number>()
   const queues = new Map<string, Promise<void>>()
 
@@ -175,12 +177,12 @@ export function createProfilesService(deps: ProfilesServiceDeps): SessionContext
   }
 
   /**
-   * 撤销被取代的 assign 刚套上的运行时:只撤自己那份 applied(避免误伤新代次的套用),
-   * 并在同一 sessionId 已换成新 agent 时清掉旧 agent 的通道过滤器。
+   * 撤销被取代的 assign 刚套上的运行时:精确比对 agent/profileId 且排除继承 entry
+   * (避免 release 后已恢复的继承运行时被旧 assign 误拆),并在 agent 已更替时清旧通道过滤器。
    */
-  function discardStaleApply(sessionId: string, agent: AgentLike): void {
+  function discardStaleApply(sessionId: string, profileId: string, agent: AgentLike): void {
     const entry = profiles.applied.get(sessionId)
-    if (entry?.agent === agent) profiles.release(agent)
+    if (entry?.agent === agent && entry.profileId === profileId && !entry.inherited) profiles.release(agent)
     if (kit.agentFor(sessionId) !== agent) releaseChannelFilter(agent)
   }
 
@@ -189,18 +191,19 @@ export function createProfilesService(deps: ProfilesServiceDeps): SessionContext
     if (isStale(sessionId, generation, agent)) return
     ensureChannelFilter(agent)
     try {
-      await profiles.applyTo(agent, profileId)
+      await profiles.applyTo(agent, profileId, { shouldAbort: () => isStale(sessionId, generation, agent) })
     } finally {
-      if (isStale(sessionId, generation, agent)) discardStaleApply(sessionId, agent)
+      if (isStale(sessionId, generation, agent)) discardStaleApply(sessionId, profileId, agent)
     }
   }
 
   /** 撤销某会话 live 子代理的运行时套用:通道过滤器与档位应用;环境事实与 baseline 段保留。 */
-  function releaseLiveSubagent(sessionId: string): void {
+  function releaseLiveSubagent(sessionId: string): AgentLike | null {
     const agent = liveSubagentFor(sessionId)
-    if (!agent) return
+    if (!agent) return null
     releaseChannelFilter(agent)
     profiles.release(agent)
+    return agent
   }
 
   function listProfiles(): ContextProfileSummary[] {
@@ -249,7 +252,8 @@ export function createProfilesService(deps: ProfilesServiceDeps): SessionContext
     for (const id of evicted) {
       if (id === session) continue
       advanceGeneration(id)
-      releaseLiveSubagent(id)
+      const released = releaseLiveSubagent(id)
+      if (released) onReleased?.(released)
     }
     if (!live) return
     ensureChannelFilter(live)
@@ -288,7 +292,8 @@ export function createProfilesService(deps: ProfilesServiceDeps): SessionContext
     releaseAssignment(store.state, session)
     store.persistSoon()
     // 运行时只撤 live 子代理;根会话不动(其档位由 sessions 记录与面板决定)。
-    releaseLiveSubagent(session)
+    const released = releaseLiveSubagent(session)
+    if (released) onReleased?.(released)
   }
 
   return {

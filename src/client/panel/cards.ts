@@ -633,7 +633,7 @@ export function SnapshotCard({ profile, patch, contexts }: {
     {
       role: 'user',
       title: '运行时上下文快照',
-      note: `以下 ${rows.length} 项拼成当前快照；内容变化时整条重发并声明取代旧快照，旧消息留在历史里。消息以 Current runtime context. This snapshot supersedes earlier runtime-context snapshots. 开头；全部关闭时新会话不发这条消息。悬停各行可查看当前注入文本。`,
+      note: `以下 ${rows.length} 项拼成当前快照；内容变化时整条重发并声明取代旧快照，旧消息留在历史里。消息以 Current runtime context. This snapshot supersedes earlier runtime-context snapshots. 开头；全部关闭时新建根会话不发这条消息。子代理仍保留身份与委派深度提示。悬停各行可查看当前注入文本。`,
     },
     ...rows.map((option) => {
       const on = option.contexts.every((name) => profile.contexts?.[name] !== false)
@@ -859,6 +859,7 @@ export function DefaultBehaviorCard({ profile, patch, askUser }: { profile: Prof
   const dedupeRead = profile.dedupeReadInstructions === true
   const autoContinue = profile.autoContinueOnMaxTokens === true
   const repairQuotes = profile.repairToolArgumentQuotes === true
+  const inheritSubagents = profile.inheritSubagents === true
   // ask_user_question:官方参数结构没变才允许改写(Host 在每次快照里现算)。
   // 开关 = 本插件是否接管等待;秒数 = 接管后的等待时长(留空 = 不设期限,落 -1)。
   const askTimeout = typeof profile.askUserTimeout === 'number' ? profile.askUserTimeout : undefined
@@ -883,7 +884,7 @@ export function DefaultBehaviorCard({ profile, patch, askUser }: { profile: Prof
     ConfigCard,
     {
       title: 'DSH 默认行为',
-      note: '这里的开关改写 DSH 默认的发送行为：开启 = 由本插件介入，关闭 = 保持宿主原样。根会话按当前档位生效，显式指派的子代理按指派档位生效（输出截断自动续轮仍是根专属）；切换档位时重新计算。',
+      note: '这里的开关改写 DSH 默认的发送行为：开启 = 由本插件介入，关闭 = 保持宿主原样。根会话按当前档位生效，显式指派的子代理按指派档位生效，开启继承后未指派子代理沿用根档位（输出截断自动续轮仍是根专属）；切换档位时重新计算。',
     },
     h(SwitchRow, {
       checked: injectedFirst,
@@ -923,7 +924,7 @@ export function DefaultBehaviorCard({ profile, patch, askUser }: { profile: Prof
       title: '已读工作区指令去重',
       meta: dedupeRead ? '跳过已读' : '宿主默认',
       desc: '模型用 read 整份读过某个 AGENTS.md 后，宿主在后续文件触碰时仍会把同一份正文再注入一次。开启后，与已读内容一致的「Additional instructions from」不再注入；文件改动后的更新与删除通知仍保留。',
-      tooltip: '判定依据是本会话里 read 从第 1 行开始读（未显式只读一段）且可见内容一致：被单行上限截断的长行按同一上限重渲染后比对，被大小上限截断时只比已读前段（read 输出自带续读提示）。根会话与有有效显式指派的子代理各自记录本会话的 read（未指派子代理不记录），记录不落盘，重启或恢复会话后需要重新读过才生效。',
+      tooltip: '判定依据是本会话里 read 从第 1 行开始读（未显式只读一段）且可见内容一致：被单行上限截断的长行按同一上限重渲染后比对，被大小上限截断时只比已读前段（read 输出自带续读提示）。根会话与已指派或继承档位的子代理各自记录本会话的 read（未套用档位的子代理不记录），记录不落盘，重启或恢复会话后需要重新读过才生效。',
     }),
     h(
       'div',
@@ -1024,6 +1025,16 @@ export function DefaultBehaviorCard({ profile, patch, askUser }: { profile: Prof
       meta: repairQuotes ? '自动修复' : '宿主原样',
       desc: '模型生成工具调用参数时，偶尔会把闭合双引号提前落在最后一个字符之前（如 {"job_id": "pwsh-44a0aeb9c54447e"1}）。开启后，请求交给工具执行前自动把错位的引号挪到字符串末尾（{"job_id": "pwsh-44a0aeb9c54447e1"}）；修复结果不是合法 JSON 对象就保持宿主原样，仍按失败重试或报错。',
       tooltip: '只修闭合双引号提前落在内容字符前这一种错位，不改写已经合法的参数，也不转义字符串内的引号。在模型流（llm/stream）上改写工具调用参数后按正常工具调用执行。修复后的那条回答不带提供商原生 replay metadata，下次请求按普通历史重放；经 DeepSeek Messages 路由修复的请求拿不到 usage。',
+    }),
+    h(SwitchRow, {
+      checked: inheritSubagents,
+      onChange: (checked) => patch((target) => {
+        target.inheritSubagents = checked
+      }),
+      title: '子代理继承当前档位',
+      meta: inheritSubagents ? '跟随根会话' : '仅跟随附加规则',
+      desc: '未被显式指派的子代理沿用根会话的工具和上下文设置，保留自身角色、权限限制和任务回传能力。根会话切换档位后，子代理从下一轮开始跟随；保存面板配置不会中断未切档子代理的前缀缓存。',
+      tooltip: '显式指派（sessionContextProfiles.assign）始终优先，解除指派后立即重新评估继承。自动续轮、提问超时与新注入消息自动拦截不继承；工具参数引号错位修复随根档位继承。',
     }),
   )
 }

@@ -103,6 +103,11 @@ export interface ContextProfile {
    */
   repairToolArgumentQuotes: boolean
   /**
+   * 子代理是否自动继承根会话档位（默认 false = 未指派子代理维持原状）。
+   * 开启后仅对未显式指派的子代理生效；附加规则始终单独跟随根档位。
+   */
+  inheritSubagents: boolean
+  /**
    * 新发现的注入消息类型默认拦截(默认 false = 放行)。
    *
    * pre-step 第一次见到某个 `source.kind` 时按它当场决策并写进 `channels`:拦截记 `off`
@@ -388,6 +393,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeReadInstructions: true,
     autoContinueOnMaxTokens: true,
     repairToolArgumentQuotes: true,
+    inheritSubagents: false,
     autoBlockNewChannels: false,
     windowsPathNote: true,
     askUserTimeout: -1,
@@ -422,6 +428,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeReadInstructions: true,
     autoContinueOnMaxTokens: true,
     repairToolArgumentQuotes: true,
+    inheritSubagents: false,
     autoBlockNewChannels: false,
     windowsPathNote: true,
     askUserTimeout: -1,
@@ -456,6 +463,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeReadInstructions: true,
     autoContinueOnMaxTokens: true,
     repairToolArgumentQuotes: true,
+    inheritSubagents: false,
     autoBlockNewChannels: false,
     windowsPathNote: true,
     askUserTimeout: -1,
@@ -503,6 +511,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeReadInstructions: true,
     autoContinueOnMaxTokens: true,
     repairToolArgumentQuotes: true,
+    inheritSubagents: false,
     autoBlockNewChannels: false,
     windowsPathNote: true,
     askUserTimeout: -1,
@@ -553,6 +562,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeReadInstructions: true,
     autoContinueOnMaxTokens: true,
     repairToolArgumentQuotes: true,
+    inheritSubagents: false,
     autoBlockNewChannels: true,
     windowsPathNote: true,
     askUserTimeout: -1,
@@ -605,6 +615,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeReadInstructions: false,
     autoContinueOnMaxTokens: false,
     repairToolArgumentQuotes: false,
+    inheritSubagents: false,
     autoBlockNewChannels: true,
     windowsPathNote: true,
     groups: {

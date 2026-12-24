@@ -81,6 +81,7 @@ function allOnProfile(id: string, name: string): Profile {
     dedupeReadInstructions: false,
     autoContinueOnMaxTokens: false,
     repairToolArgumentQuotes: false,
+    inheritSubagents: false,
     autoBlockNewChannels: false,
     windowsPathNote: true,
     groups: {},

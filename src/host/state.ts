@@ -341,6 +341,8 @@ function normalizeProfile(raw: unknown, index: number, legacyEnvironmentFactsOff
     autoContinueOnMaxTokens?: unknown
     /** 是否自动修复工具参数闭合双引号错位;缺省=false(宿主原样)。 */
     repairToolArgumentQuotes?: unknown
+    /** 子代理是否自动继承根会话档位;缺省=false(未指派子代理维持原状)。 */
+    inheritSubagents?: unknown
     /** 是否拦截新发现的注入消息类型;缺省=false(放行)。 */
     autoBlockNewChannels?: unknown
     /** 是否在交付物段末尾追加 Windows 路径说明;缺省=true(默认添加,仅 win32 生效)。 */
@@ -425,6 +427,7 @@ function normalizeProfile(raw: unknown, index: number, legacyEnvironmentFactsOff
     dedupeReadInstructions: record?.dedupeReadInstructions === true,
     autoContinueOnMaxTokens: record?.autoContinueOnMaxTokens === true,
     repairToolArgumentQuotes: record?.repairToolArgumentQuotes === true,
+    inheritSubagents: record?.inheritSubagents === true,
     autoBlockNewChannels: record?.autoBlockNewChannels === true,
     // 交付物段的 Windows 路径说明:缺省追加(与宿主示例的纠正需要默认生效);只有显式 false 关得掉。
     windowsPathNote: record?.windowsPathNote !== false,

@@ -78,7 +78,7 @@
     "test:all": "node scripts/harness.mjs && node --test --test-force-exit --test-reporter=./scripts/test-reporter-quiet.mjs \"tests/**/*.test.mjs\"",
     "test:all:verbose": "node scripts/harness.mjs && node --test --test-force-exit \"tests/**/*.test.mjs\"",
     "test:tools": "node --test --test-force-exit --test-reporter=./scripts/test-reporter-quiet.mjs tests/host.test.mjs tests/reserved-tools.test.mjs tests/tool-view.test.mjs tests/catalog.test.mjs tests/sources.test.mjs",
-    "test:profiles": "node --test --test-force-exit --test-reporter=./scripts/test-reporter-quiet.mjs tests/defaults.test.mjs tests/session-decision.test.mjs tests/sessions.test.mjs tests/profiles-service.test.mjs tests/profiles-apply.test.mjs",
+    "test:profiles": "node --test --test-force-exit --test-reporter=./scripts/test-reporter-quiet.mjs tests/defaults.test.mjs tests/session-decision.test.mjs tests/sessions.test.mjs tests/profiles-service.test.mjs tests/profiles-apply.test.mjs tests/subagent-inherit.test.mjs",
     "test:sections": "node --test --test-force-exit --test-reporter=./scripts/test-reporter-quiet.mjs tests/sections.test.mjs tests/routes.test.mjs",
     "test:channels": "node --test --test-force-exit --test-reporter=./scripts/test-reporter-quiet.mjs tests/channel-decisions.test.mjs tests/instructions.test.mjs tests/injected.test.mjs tests/routes.test.mjs",
     "test:behaviors": "node --test --test-force-exit --test-reporter=./scripts/test-reporter-quiet.mjs tests/ask-shadow.test.mjs tests/max-tokens-continue.test.mjs tests/tool-args-repair.test.mjs",

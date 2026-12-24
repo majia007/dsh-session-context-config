@@ -10,6 +10,8 @@ export interface SessionKit {
   cwdOf(agent: AgentLike | undefined | null): string | null
   isBlank(agent: AgentLike | undefined | null): boolean
   isRootAgent(agent: AgentLike | undefined | null): boolean
+  /** 子代理沿 header.parentSession 向上找根会话 id（防环、限深 32）；断链或成环返回 null。 */
+  rootSessionIdOf(agent: AgentLike | undefined | null): string | null
   visibleSchemas(agent: AgentLike | undefined | null): Array<{ name: string; description?: unknown; parameters?: unknown }>
   /** 可见工具名;宿主查询面不可用时返回 `undefined`(区别于「可见工具为空」),调用方据此保守处理。 */
   visibleToolNames(agent: AgentLike | undefined | null): string[] | undefined
@@ -76,6 +78,37 @@ export function createSessionKit(ctx: HostContext, note: (source: string, error:
     const header = sessionOf(agent)?.header
     if (header === null || header === undefined) return true
     return header.origin !== 'subagent'
+  }
+
+  function sessionById(sessionId: string): { id?: unknown; header?: Record<string, unknown> } | null {
+    try {
+      const sessions = ctx.get('sessions') as { get?: (id: unknown) => { id?: unknown; header?: Record<string, unknown> } | undefined } | undefined
+      return sessions?.get?.(sessionId) ?? null
+    } catch (error) {
+      note('parent session', error)
+      return null
+    }
+  }
+
+  function rootSessionIdOf(agent: AgentLike | undefined | null): string | null {
+    const startId = sessionIdOf(agent)
+    let sessionId = startId
+    let session = sessionOf(agent)
+    const seen = new Set<string>()
+    if (startId) seen.add(startId)
+    let depth = 0
+    while (session?.header?.origin === 'subagent') {
+      const parent = session.header.parentSession
+      if (typeof parent !== 'string' || !parent || seen.has(parent) || depth >= 32) return null
+      seen.add(parent)
+      const next = sessionById(parent) ?? sessionOf(agentFor(parent))
+      // 父会话查不到且也没有 live agent：血缘断了，不能把未知 parent 当根继续解析档位。
+      if (!next) return null
+      sessionId = parent
+      session = next
+      depth += 1
+    }
+    return sessionId
   }
 
   function visibleSchemas(agent: AgentLike | undefined | null) {
@@ -145,5 +178,5 @@ export function createSessionKit(ctx: HostContext, note: (source: string, error:
     return null
   }
 
-  return { sessionOf, sessionIdOf, cwdOf, isBlank, isRootAgent, visibleSchemas, visibleToolNames, definitionsOf, messageTexts, visibleTexts, agentFor }
+  return { sessionOf, sessionIdOf, cwdOf, isBlank, isRootAgent, rootSessionIdOf, visibleSchemas, visibleToolNames, definitionsOf, messageTexts, visibleTexts, agentFor }
 }

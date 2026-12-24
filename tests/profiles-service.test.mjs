@@ -33,7 +33,7 @@ function makeAgent(id, origin) {
   }
 }
 
-function directService(state, { liveAgents = {}, applyHook } = {}) {
+function directService(state, { liveAgents = {}, applyHook, onReleased } = {}) {
   const applied = new Map()
   const calls = { applied: [], released: [], persisted: 0, filtersEnsured: [], filtersReleased: [] }
   const service = createProfilesService({
@@ -41,9 +41,10 @@ function directService(state, { liveAgents = {}, applyHook } = {}) {
     profiles: {
       applied,
       profileById: (id) => state.profiles.find((profile) => profile.id === id) ?? null,
-      applyTo: async (agent, profileId) => {
+      applyTo: async (agent, profileId, options) => {
         calls.applied.push({ sessionId: agent.sessionId, profileId })
-        if (applyHook) await applyHook(agent, profileId)
+        if (applyHook) await applyHook(agent, profileId, options)
+        if (options?.shouldAbort?.()) return
         applied.set(agent.sessionId, { profileId, agent })
       },
       release: (agent) => {
@@ -57,6 +58,7 @@ function directService(state, { liveAgents = {}, applyHook } = {}) {
     },
     ensureChannelFilter: (agent) => calls.filtersEnsured.push(agent?.sessionId),
     releaseChannelFilter: (agent) => calls.filtersReleased.push(agent?.sessionId),
+    onReleased,
   })
   return { service, applied, calls }
 }
@@ -381,7 +383,7 @@ test('并发竞态 2: assign 在途被 release，旧 assign 恢复后回收自�
   gate.resolve()
   await pending
   assert.equal(applied.has('sub-rel'), false, '过时代次完成后不得留下僵尸 applied')
-  assert.ok(calls.released.filter((id) => id === 'sub-rel').length >= 2)
+  assert.equal(calls.released.filter((id) => id === 'sub-rel').length, 1, 'shouldAbort 提前中止后不得重复 release')
 })
 
 test('并发竞态 3: assign 在途被 LRU 淘汰，旧 assign 恢复后回收刚套上的 applied', async () => {
@@ -403,4 +405,27 @@ test('并发竞态 3: assign 在途被 LRU 淘汰，旧 assign 恢复后回收�
   gate.resolve()
   await pending
   assert.equal(applied.has('victim'), false, '被 LRU 淘汰的旧 assign 不得留下僵尸 applied')
+})
+
+test('并发竞态 4: assign 在途被 release 触发继承恢复，旧 assign 恢复时不拆新继承 entry', async () => {
+  const sub = makeAgent('sub-inh', 'subagent')
+  const inheritedEntry = { profileId: 'root-prof', agent: sub, inherited: { source: {}, effective: {}, rootEntry: null } }
+  const state = serviceState()
+  const gate = deferredPromise()
+  const { service, applied, calls } = directService(state, {
+    liveAgents: { 'sub-inh': sub },
+    applyHook: async () => { await gate.promise },
+    onReleased: () => { applied.set('sub-inh', inheritedEntry) },
+  })
+
+  const pending = service.assign('sub-inh', 'sub-prof')
+  await Promise.resolve()
+  service.release('sub-inh')
+  assert.equal(applied.get('sub-inh'), inheritedEntry)
+  const releasedBeforeResume = calls.released.length
+
+  gate.resolve()
+  await pending
+  assert.equal(applied.get('sub-inh'), inheritedEntry, '旧 assign 恢复不得拆掉新恢复的继承 entry')
+  assert.equal(calls.released.length, releasedBeforeResume)
 })

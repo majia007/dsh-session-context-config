@@ -48,3 +48,35 @@ test('isRootAgent:拿不到会话信息时保守按根处理', () => {
   assert.equal(sessions.isRootAgent({ id: 'agent-1' }), true)
   assert.equal(sessions.isRootAgent({ id: 'agent-1', session: { id: 'session-1' } }), true)
 })
+
+test('rootSessionIdOf: 多层委派树追溯到根、支持防环/自指/限深 32 与 agentFor 回退', () => {
+  const sessionsMap = new Map([
+    ['root', { id: 'root', header: {} }],
+    ['mid', { id: 'mid', header: { origin: 'subagent', parentSession: 'root' } }],
+    ['cycle-a', { id: 'cycle-a', header: { origin: 'subagent', parentSession: 'cycle-b' } }],
+    ['cycle-b', { id: 'cycle-b', header: { origin: 'subagent', parentSession: 'cycle-a' } }],
+    ['self', { id: 'self', header: { origin: 'subagent', parentSession: 'self' } }],
+  ])
+  for (let i = 1; i <= 34; i += 1) {
+    sessionsMap.set(`d-${i}`, { id: `d-${i}`, header: { origin: 'subagent', parentSession: `d-${i - 1}` } })
+  }
+  sessionsMap.set('d-0', { id: 'd-0', header: {} })
+
+  // live 仅挂 fallback，模拟 sessions 服务缺失但 agentFor 仍持有父会话的场景
+  const liveFallback = { id: 'live-parent', session: { id: 'live-parent', header: {} } }
+  const ctx = {
+    get: (name) => (name === 'sessions' ? { get: (id) => sessionsMap.get(id) } : undefined),
+    agents: { list: () => [liveFallback] },
+    tools: {},
+  }
+  const kit = createSessionKit(ctx, () => {})
+
+  assert.equal(kit.rootSessionIdOf({ session: { id: 'leaf', header: { origin: 'subagent', parentSession: 'mid' } } }), 'root')
+  assert.equal(kit.rootSessionIdOf({ session: { id: 'leaf2', header: { origin: 'subagent', parentSession: 'live-parent' } } }), 'live-parent')
+  assert.equal(kit.rootSessionIdOf({ session: { id: 'cycle-a', header: { origin: 'subagent', parentSession: 'cycle-b' } } }), null)
+  assert.equal(kit.rootSessionIdOf({ session: { id: 'self', header: { origin: 'subagent', parentSession: 'self' } } }), null)
+  assert.equal(kit.rootSessionIdOf({ session: { id: 'd-34', header: { origin: 'subagent', parentSession: 'd-33' } } }), null)
+  assert.equal(kit.rootSessionIdOf({ session: { id: 'd-32', header: { origin: 'subagent', parentSession: 'd-31' } } }), 'd-0')
+  assert.equal(kit.rootSessionIdOf({ session: { id: 'orphan', header: { origin: 'subagent', parentSession: 'missing-parent' } } }), null, '断链返回 null')
+  assert.equal(kit.rootSessionIdOf({ session: { id: 'fork', header: { parentSession: 'root' } } }), 'fork', 'fork 无 origin，自身即为根')
+})

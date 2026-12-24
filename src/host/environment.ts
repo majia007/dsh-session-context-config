@@ -18,11 +18,22 @@ export interface EnvironmentRuntime {
 }
 
 export function createEnvironmentRuntime(ctx: HostContext, kit: SessionKit, note: (source: string, error: unknown) => void): EnvironmentRuntime {
-  const envApplied = new Map<string, { dispose: () => void; facts: EnvironmentFacts }>()
+  const envApplied = new Map<string, { agent: AgentLike; dispose: () => void; facts: EnvironmentFacts }>()
 
   function applyEnvironment(agent: AgentLike): void {
     const sessionId = kit.sessionIdOf(agent)
-    if (!sessionId || envApplied.has(sessionId)) return
+    if (!sessionId) return
+    const existing = envApplied.get(sessionId)
+    if (existing?.agent === agent) return
+    if (existing) {
+      // 同一 sessionId 换了 agent：旧条目属于旧 agent 的作用域，先撤掉再给新 agent 注册。
+      envApplied.delete(sessionId)
+      try {
+        existing.dispose()
+      } catch (error) {
+        note('environment dispose', error)
+      }
+    }
     if (!agent?.ctx?.systemPrompt?.context) return
     try {
       const session = kit.sessionOf(agent)
@@ -37,7 +48,7 @@ export function createEnvironmentRuntime(ctx: HostContext, kit: SessionKit, note
         interpolate: false,
         text: () => text,
       })
-      envApplied.set(sessionId, { dispose: dispose as () => void, facts })
+      envApplied.set(sessionId, { agent, dispose: dispose as () => void, facts })
     } catch (error) {
       note('environment', error)
     }
@@ -46,7 +57,8 @@ export function createEnvironmentRuntime(ctx: HostContext, kit: SessionKit, note
   function releaseEnvironment(agent: AgentLike): void {
     const sessionId = kit.sessionIdOf(agent)
     const entry = sessionId ? envApplied.get(sessionId) : null
-    if (!entry) return
+    // 只撤该 agent 自己持有的条目：同 sessionId 新 agent 已注册时，旧 agent 的迟到 dispose 不得误清。
+    if (!entry || entry.agent !== agent) return
     envApplied.delete(sessionId as string)
     try {
       entry.dispose()

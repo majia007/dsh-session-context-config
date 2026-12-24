@@ -2,6 +2,9 @@
  * createRoutes 契约回归：snapshot / previewFor / handleSession GET & POST。
  */
 import assert from 'node:assert/strict'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 
 import { createInjectedMessages } from '../src/host/injected.ts'
@@ -305,4 +308,60 @@ test('snapshot.live: 仅列根会话、区分 applied 与仅记录、上报独�
   const exclusive = { name: 'deployment:persona-prefix', text: '预设独占人设', interpolate: true, order: 0 }
   assert.deepEqual((await harness({ exclusive }).routes.snapshot()).live[0].exclusive, { section: 'deployment:persona-prefix', takeover: false })
   assert.deepEqual((await harness({ exclusive, sessionProfile: 'lite' }).routes.snapshot()).live[0].exclusive, { section: 'deployment:persona-prefix', takeover: true })
+})
+
+test('子代理历史：单文件原子保存、恢复优先 live、离线只读 409、空 id 400、损坏 JSON 容错', async (t) => {
+  const previous = process.env.DSH_HOME
+  const home = mkdtempSync(join(tmpdir(), 'scc-history-'))
+  process.env.DSH_HOME = home
+  t.after(() => {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  const { routes, agent, profiles } = harness()
+  // 根会话不写历史快照
+  routes.captureChild(agent)
+  routes.flushHistory()
+  assert.deepEqual(readdirSync(home), [])
+
+  // 子代理快照落单文件且只存展示字段
+  agent.session.header.origin = 'subagent'
+  const entry = profiles.applied.get('s1')
+  entry.inherited = { effective: { name: '当时的名称' } }
+  entry.plan = { hidden: ['pwsh'], deferred: new Map([['read', '不应落盘的摘要']]) }
+  const live = (await sessionStatus(routes, 's1')).body
+  routes.captureChild(agent)
+  routes.flushHistory()
+
+  const file = join(home, 'session-context-config-history.json')
+  const raw = readFileSync(file, 'utf8')
+  assert.ok(!raw.includes('不应落盘的摘要') && !raw.includes('人类输入') && !raw.includes('绝对路径'))
+
+  // 冷读命中快照，只读 409，空 id 400，旧会话 200 unavailable
+  const cold = harness({ agents: [makeAgent('other')] })
+  assert.equal((await sessionStatus(cold.routes, '')).status, 400)
+  const saved = (await sessionStatus(cold.routes, 's1')).body
+  assert.equal(saved.archived, true)
+  assert.equal(saved.inherited, true)
+  assert.equal(saved.profileName, '当时的名称')
+  assert.ok(saved.capturedAt > 0)
+  assert.deepEqual(saved.tools, live.tools)
+  assert.equal(saved.tools.find((tool) => tool.name === 'pwsh').state, 'off')
+  assert.equal(saved.tools.find((tool) => tool.name === 'read').state, 'defer')
+  assert.equal((await sessionSwitch(cold.routes, { sessionId: 's1', profileId: 'full' })).status, 409)
+  assert.equal((await sessionStatus(cold.routes, 'older')).status, 200)
+  assert.equal((await sessionStatus(cold.routes, 'older')).body.unavailable, true)
+
+  // live 恢复后优先返回实时状态
+  profiles.applied.clear()
+  assert.equal((await sessionStatus(routes, 's1')).body.applied, false)
+
+  // 磁盘文件损坏不拖垮 GET / POST
+  writeFileSync(file, '{broken json', 'utf8')
+  const broken = harness({ agents: [makeAgent('other')] })
+  assert.equal((await sessionStatus(broken.routes, 's1')).status, 200)
+  assert.equal((await sessionStatus(broken.routes, 's1')).body.unavailable, true)
+  assert.equal((await sessionSwitch(broken.routes, { sessionId: 's1', profileId: 'full' })).status, 200)
 })

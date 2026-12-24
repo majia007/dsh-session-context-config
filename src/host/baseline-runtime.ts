@@ -37,16 +37,6 @@ export function createBaselineRuntime(
 ): BaselineRuntime {
   const entries = new Map<string, Entry>()
 
-  function sessionById(sessionId: string): { header?: Record<string, unknown> } | null {
-    try {
-      const sessions = ctx.get('sessions') as { get?: (id: unknown) => { header?: Record<string, unknown> } | undefined } | undefined
-      return sessions?.get?.(sessionId) ?? null
-    } catch (error) {
-      note('baseline parent session', error)
-      return null
-    }
-  }
-
   function profileIdForSession(sessionId: string | null): string | null {
     if (!sessionId) return null
     // 根路径仍按 applied > sessions 记录;applied 的坏值(空/已删档位)跳过再回落记录。
@@ -54,32 +44,16 @@ export function createBaselineRuntime(
       ?? recordedProfileIdOf(store.state, sessionId)
   }
 
-  /** 子代理沿 parentSession 找根;fork 会话没有 origin,本身按根处理。 */
-  function rootSessionIdOf(agent: AgentLike): string | null {
-    let sessionId = kit.sessionIdOf(agent)
-    let session = kit.sessionOf(agent)
-    let guard = 0
-    while (
-      session?.header?.origin === 'subagent'
-      && typeof session.header.parentSession === 'string'
-      && session.header.parentSession
-      && guard < 16
-    ) {
-      sessionId = session.header.parentSession
-      session = sessionById(sessionId)
-      guard += 1
-    }
-    return sessionId
-  }
-
   function baselineFor(agent: AgentLike): BaselineFlags {
-    // 显式指派的子代理优先用自己的档位(applied 优先,回落持久指派);未指派子代理仍沿
-    // parentSession 跟随所属根会话的档位。根会话走下面的既有路径,行为不变。
+    // 继承的子代理优先用其 derived effective.baseline;显式指派的子代理用自己的档位
+    // (applied 优先,回落持久指派);未指派且未继承的子代理沿 parentSession 跟随根档位。
     if (!kit.isRootAgent(agent)) {
       const sessionId = kit.sessionIdOf(agent)
       if (sessionId) {
+        const entry = profiles.applied.get(sessionId)
+        if (entry?.agent === agent && entry.inherited) return entry.inherited.effective.baseline
         // applied 若指向已删档位不能截断回退:先校验 applied,再看有效的显式指派。
-        const ownId = validProfileIdOf(store.state.profiles, profiles.applied.get(sessionId)?.profileId)
+        const ownId = validProfileIdOf(store.state.profiles, entry?.profileId)
           ?? effectiveAssignmentOf(store.state, sessionId)
         if (ownId) {
           const ownProfile = profiles.profileById(ownId)
@@ -87,7 +61,7 @@ export function createBaselineRuntime(
         }
       }
     }
-    const profileId = profileIdForSession(rootSessionIdOf(agent))
+    const profileId = profileIdForSession(kit.rootSessionIdOf(agent))
     const profile = profileId ? profiles.profileById(profileId) : null
     return profile?.baseline ?? store.state.baseline
   }

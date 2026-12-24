@@ -1,3 +1,4 @@
+import { childProfile } from './subagent.ts'
 import { ASK_TOOL_NAME, CONTEXT_ORDER_FALLBACK, CONTEXT_ORDER_NAMES, DEFER, OFF, ON, PERSONA_ORDER_NAME, PERSONA_SECTION, PERSONA_SUFFIX_ORDER_NAME, PERSONA_SUFFIX_SECTION, SEARCH_TOOL_NAME, SELF_REGISTERED_CONTEXTS, type ContextProfile } from './constants.ts'
 import { createAskShadowRuntime, type AskToolStatus } from './ask-shadow.ts'
 import type { StateStore } from './state-store.ts'
@@ -68,7 +69,11 @@ export function exclusiveFromAssembly(assembly: unknown): ExclusivePrompt | null
   return null
 }
 
+export type ProfileSelection = string | { inherit: ContextProfile; rootEntry?: AppliedEntry | null }
+
 export interface AppliedEntry {
+  /** 仅自动继承路径存在:记录源档位、派生视图与当时根会话的 AppliedEntry 引用（面板保存不触发重建）。 */
+  inherited?: { source: ContextProfile; effective: ContextProfile; rootEntry: AppliedEntry | null }
   profileId: string
   plan: ApplyPlan
   agent: AgentLike
@@ -119,8 +124,8 @@ const TOOL_VIEW_LEGACY_BLOCKED = '当前宿主不支持工具视图拦截，且�
 export interface ProfileRuntime {
   profileById(id: string): ContextProfile | null
   planFor(profile: ContextProfile, definitions: ToolDefinitionLike[], extraNames?: Iterable<string>, previousOriginals?: Map<string, ToolDefinitionLike>): ApplyPlan
-  /** 应用档位。**必须 await**:预设独占提示词的探测是异步的,提前返回会让接管段漏注册。 */
-  applyTo(agent: AgentLike, profileId: string): Promise<ApplyPlan>
+  /** 应用档位。**必须 await**:根/显式指派在动人设时会异步探测独占提示词;继承路径无 await、同步完成。 */
+  applyTo(agent: AgentLike, selection: ProfileSelection, options?: { shouldAbort?: () => boolean }): Promise<ApplyPlan>
   /** 工具表变化后的增量刷新:只动新增/消失的延迟工具与 hidden 面,未变化的保持原注册对象。 */
   refresh(agent: AgentLike): void
   /**
@@ -540,17 +545,27 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
     return { hidden: [], deferred: new Map<string, string>(), originals: new Map<string, ToolDefinitionLike>() }
   }
 
-  async function applyTo(agent: AgentLike, profileId: string): Promise<ApplyPlan> {
-    if (disposed) return emptyPlan()
+  async function applyTo(
+    agent: AgentLike,
+    selection: ProfileSelection,
+    options?: { shouldAbort?: () => boolean },
+  ): Promise<ApplyPlan> {
+    if (disposed || options?.shouldAbort?.()) return emptyPlan()
     const sessionId = kit.sessionIdOf(agent)
     const previousOriginals = sessionId ? applied.get(sessionId)?.plan?.originals : undefined
-    const profile = profileId === 'none' ? null : profileById(profileId)
-    // 独占提示词的探测必须在 release 与接管段注册**之前**(见 exclusivePrompt),而且只有档位
-    // 动了人设时才付这次干跑。它在重入守卫之外 await:探测期间不持有 applying。
-    const exclusive = profile !== null && personaIntervention(profile) ? await exclusivePrompt(agent) : null
-    // 探测是这条路径上唯一的 await 点:teardown 可能正落在这段时间里,所以回来后必须再判一次
-    // (入口那次只挡「卸载之后才发起」的调用)。没有这道判断,注册会落到已 dispose 的作用域。
-    if (disposed) return emptyPlan()
+    const inherited = typeof selection === 'string'
+      ? undefined
+      : {
+          source: selection.inherit,
+          effective: childProfile(selection.inherit),
+          rootEntry: selection.rootEntry ?? null,
+        }
+    const profileId = typeof selection === 'string' ? selection : selection.inherit.id
+    const profile = inherited?.effective ?? (profileId === 'none' ? null : profileById(profileId))
+    // 继承路径保留预设人设,不进入异步的独占段探测,保证 turn/start 同步完成(先于 ToolStep.capture)。
+    const exclusive = !inherited && profile !== null && personaIntervention(profile) ? await exclusivePrompt(agent) : null
+    // 探测是这条路径上唯一的 await 点:teardown 或新代次/release 可能正落在这段时间里,回来后必须复核。
+    if (disposed || options?.shouldAbort?.()) return emptyPlan()
     // 重入守卫必须先于 release:撤销注册会同步触发 tools/change,守卫之外会白排一次去抖重算。
     applying += 1
     // 注册阶段拿到的资源先声明在 try 外:任一步抛错时由 catch 按注册逆序全部撤销。
@@ -703,6 +718,7 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
       }
 
       const entry: AppliedEntry = {
+        inherited,
         profileId,
         plan,
         agent,
@@ -800,11 +816,12 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
     }
   }
 
-  /** 撤销该 agent 的全部档位注册;quiet 供内部重建使用,不抖动 tool_search 的根注册。 */
+  /** 撤销该 agent 的全部档位注册;外部调用时只撤同一 agent 持有者,quiet 供 applyTo 内部重建使用。 */
   function release(agent: AgentLike, options: { quiet?: boolean } = {}): void {
     const sessionId = kit.sessionIdOf(agent)
     const entry = sessionId ? applied.get(sessionId) : undefined
     if (!entry) return
+    if (!options.quiet && entry.agent !== agent) return
     try {
       entry.dispose()
     } catch (error) {
@@ -831,7 +848,7 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
     if (!entry) return
     const agentCtx = agent.ctx
     if (!agentCtx) return
-    const profile = entry.profileId === 'none' ? null : profileById(entry.profileId)
+    const profile = entry.inherited?.effective ?? (entry.profileId === 'none' ? null : profileById(entry.profileId))
     if (!profile) return
     applying += 1
     try {
