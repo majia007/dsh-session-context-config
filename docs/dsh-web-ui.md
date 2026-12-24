@@ -104,6 +104,17 @@ body {
 
 出处：`ui-primitives/src/Menu.module.css`、`MenuSurface.module.css`、`MenuRow.tsx`。
 
+**需要筛选的下拉：基线上自己拼，别等宿主**。`ui-primitives` 没有 Select / Combobox；`Menu` 的 `search` 筛选属性从 DSH **0.2.3-alpha.1** 才有（0.2.2-rc.5 的 `Menu` 没有 `search`，也没有 `maxVisibleRows`；核对：`git show dsh-v0.2.2-rc.5:packages/client/ui-primitives/src/Menu.tsx`）。所以「可筛选下拉」在基线上要用基线里就有的零件组成，观感才与宿主菜单一致：
+
+- 卡片壳用 `MenuSurface`（圆角 + `--dsw-menu-surface-fill` + `backdrop-filter` + macOS backing 都由它给），自己只补排版、层级与裁切：`padding:4px`、`display:flex` + `flex-direction:column`、`overflow:hidden`、`border:0`、`box-shadow: var(--dsw-elevation-prominent)` 与就地重绑的 `--dsw-elevation-stroke-color`（`z-index` 见下条）。
+- 浮层 `createPortal` 到 `document.body`：宿主 `Modal` 的卡片是 `overflow: hidden`，对话框里的浮层留在原地会被裁掉；`react-dom` 在平台种子表里，可以直接 require。
+- `z-index: 1100`（宿主菜单浮层同值；Modal 的 `.root` 是 1000）。
+- 定位按 `getBoundingClientRect` 量触发器、再夹进视口写成 `position: fixed`；只算可用高度上限，**不量卡片自身**——卡片高度随筛选结果变化，量它会引出「量 → 提交 → 重渲染 → 再量」的循环（§3.2 的「先量后放 + 同值 bail」在这里只用于触发器坐标）。下方放不下就翻到上方、按底边定位。
+- 外部点击用 `useDismissOnOutsidePointer(root, open, setOpen, portalRef)`；Escape 的 `preventDefault` 会让宿主 Modal 的 document 监听不接管，所以只收浮层。
+- 行几何照抄 2.2 的表：34px 行高、`padding:6px 8px`、`radius-md`、13/20、悬停 `interactive-bg-hover`；选中用行尾 14px 勾，**未选中的行也留同宽空位**。
+
+先例：`dsh-workspace-mods` 的 `src/client/ui/FilterSelect.tsx`（工作组配置对话框的目录下拉）+ 纯函数 `filter-select.ts`。
+
 ### 2.3 需要留意的排版细节
 
 - 行内「名称 + 描述」两行时，行高从 34 起，靠 `align-items:flex-start` 让图标/勾与首行文字对齐（勾的 `margin-top` 约 3px）。
@@ -113,7 +124,7 @@ body {
 
 ### 2.4 复选行与分段选择
 
-复选行是本项目自绘（原生 checkbox）；分段选择直接用宿主 `SegmentedControl`（`ui-primitives`，第 0 节，选项表在 `src/client/panel/options.ts` 的 `GROUP_STATES` / `TOOL_STATES`），组 / server、工具行渲染的都是这个宿主组件；**档位行是自绘的配置页页签**（`src/client/panel/ProfileTabs.ts`，几何抄 `dsh-skill-mcp-command-manager` 的页签行，与第 8 节「页面页签行」同口径）——三个配置页的页签必须同一套观感，分段选择留给组 / server / 工具行。
+复选行是本项目自绘（原生 checkbox）；分段选择直接用宿主 `SegmentedControl`（`ui-primitives`，第 0 节，选项表在 `src/client/panel/options.ts` 的 `GROUP_STATES` / `TOOL_STATES`），组 / server、工具行渲染的都是这个宿主组件；**档位行是自绘的配置页页签**（`src/client/panel/ProfileTabs.ts`，几何抄 `dsh-skill-mcp-command-manager` 的页签行，与第 8 节「页面页签行」同口径）——三个配置页（SCC / SMC / workspace-mods）的页签必须同一套观感，分段选择留给组 / server / 工具行。
 
 - **复选行**：`<label>` 包住 `input[type=checkbox]` + 文字，点整行文字即可切换。勾选框 16×16、`accent-color: var(--dsw-alias-brand-primary)`、与文字 `gap: 8px`；DSH 原版 gap 是 6px，本项目 13px 字号用 8px。出处 `ui-primitives/src/Checkbox.tsx` + `Checkbox.module.css`。对应 `.cp-check` / `.cp-checkBody`。
 - **分段选择（宿主组件的观感抄写值）**：轨道 `padding: 4px`、`border-radius: var(--dsw-radius-md)`、底色 `--dsw-alias-interactive-bg-hover`；选中片高 28px、底色 `--dsw-alias-bg-layer-1`、`box-shadow: var(--dsw-elevation-soft)`、圆角 `--dsw-radius-sm`；未选中文字 `label-secondary`，选中 `label-primary`。出处 `ui-primitives/src/SegmentedControl.tsx` + `SegmentedControl.module.css`。
@@ -178,7 +189,7 @@ body {
 
 ### 3.3 会话头部右上角的常驻按钮
 
-`conversation.session.header.utilities` 是唯一能贴右上角的 list 槽：ui-conversation 先渲染它、再渲染「...」菜单按钮（`ConversationSession.tsx`），所以条目落在「...」左侧。`conversation.session.header.corner` 在「...」右侧，是 single 槽且已被 `ui-sidebar-right` 占用，不要抢。常驻入口用 chip 而不是纯图标：28 高、`padding:0 8px`、`gap:6px`、radius-sm、13/20 字重 500、图标 16px、名字超宽省略号（几何同「工作区 / 模式」chip）；先例 `dsh-header-open-in-app`（点击直启、悬停换应用）。
+`conversation.session.header.utilities` 是唯一能贴右上角的 list 槽：ui-conversation 先渲染它、再渲染「...」菜单按钮（`ConversationSession.tsx`），所以条目落在「...」左侧。`conversation.session.header.corner` 在「...」右侧，是 single 槽且已被 `ui-sidebar-right` 占用，不要抢。常驻入口用 chip 而不是纯图标：28 高、`padding:0 8px`、`gap:6px`、radius-sm、13/20 字重 500、图标 16px、名字超宽省略号（几何同「工作区 / 模式」chip）；先例 `dsh-ui-mods` 的 header-open-in-app 功能（点击直启、悬停换应用）。
 
 ## 4. 本项目对宿主样式的复刻对照
 
@@ -270,7 +281,7 @@ rg -n "menu-surface-fill|radius-sm" packages/client/ui-theme/src/styles
 | 区段 | 几何 / 规则 |
 |---|---|
 | 页头 | 34×34 图标（radius-sm、`bg-layer-2`）+ 标题 16/24 600 + 说明 12/18 `label-secondary`；内距 `14px 22px 12px`，合计约 70px，**底部分隔线归页头**；关闭钮 30×30 radius-sm 贴右。**页面页签不进这里** |
-| 页面页签行 | 页头**分隔线之下**的正文首行（body 的第一个子元素），不占页头高度、行底不再画线。几何抄宿主 `SegmentedTabs` 的 `sm` 档：轨道 padding 2px、radius `md+2`、底色 `bg-module-platform`；tab 30px 高、`0 16px`、13/20、未选 500/`label-secondary`；选中片 `bg-layer-3` + 0.5px `border-l3`、600。SCC 的档位页签复用这套几何（自绘 `ProfileTabs`），整行吸顶：遮挡挂在页签轨道上（一圈页面底色柔光 `box-shadow: 0 0 10px 10px`），行自身透明，吸顶时只留页签（新建/左移/右移/删除收起）。workspace-mods 的四个页签（侧栏显示 / 会话与消息 / Git 工作树 / 子代理）同样用这套几何，但页签行固定、不参与滚动吸顶；未保存页签在标签右侧画 6px 品牌色圆点（配 `corner-shape: round`），`title` 提示「有未保存的改动」 |
+| 页面页签行 | 页头**分隔线之下**的正文首行（body 的第一个子元素），不占页头高度、行底不再画线。几何抄宿主 `SegmentedTabs` 的 `sm` 档：轨道 padding 2px、radius `md+2`、底色 `bg-module-platform`；tab 30px 高、`0 16px`、13/20、未选 500/`label-secondary`；选中片 `bg-layer-3` + 0.5px `border-l3`、600。SCC 的档位页签复用这套几何（自绘 `ProfileTabs`），整行吸顶：遮挡挂在页签轨道上（一圈页面底色柔光 `box-shadow: 0 0 10px 10px`），行自身透明，吸顶时只留页签（新建/左移/右移/删除收起）。workspace-mods 的页签（侧栏显示 / 会话与消息 / Git 工作树 / 子代理 / 工作组）同样用这套几何，但页签行固定、不参与滚动吸顶；未保存页签在标签右侧画 6px 品牌色圆点（配 `corner-shape: round`），`title` 提示「有未保存的改动」 |
 | 正文 | 卡片承载：0.5px `border-l4` + `bg-layer-1` + `radius-lg` + `14px 16px` 内距 |
 | 卡片头 | 标题行 + 可选描述行，**各占一行**：标题 13/20 600，描述 12/18 `label-tertiary`（**允许换行**，不 nowrap）；统计/徽标紧跟标题同一行。无描述时标题上下居中（头上下 padding 相等）。头与正文之间画 `0.5px` `border-l4` 分割线。**卡片本体不设内距**（`padding:0`），上下留白分别由头（`12px 16px`）和正文容器（SCC / SMC 为 `8px 16px 14px`，workspace-mods 为 `10px 16px 14px`）自己控制——不要给卡片再叠一层 padding，否则头/正文各多一段留白 |
 | 折叠卡 | 头与普通卡片头同构（标题行 + 可选描述），折叠时只显示头、**不画分割线**；展开时头与 content 之间画 `0.5px` `border-l4`。头内距 `12px 16px`，content `10px 16px 14px`。SCC 的消息/配置卡与工具组卡全部可折叠：标题行首一枚折叠箭头按钮（`▸`，展开后转 90°）负责键盘与读屏，**整块卡头是鼠标热区**（点标题、说明、留白都收展）；卡头里的附加控件（工具组的组状态分段与问号提示）用 `stopPropagation` 与热区隔离，不嵌套可点区域——**ConfigCard 的卡头不放开关**，卡级开关一律在正文首行（见本节「卡级开关放正文首行」）；工具组卡是另一种卡（头是「组名 + 计数 + 组状态」的复合行，折叠后仍要能切状态），不属本条；折叠态按卡片标题 / 组 id 存 localStorage（纯显示偏好，不进档位）。正文折叠用 `hidden` 而不是卸载——卡里有输入框（人设文本、手动 kind），卸载会丢半截输入 |
@@ -300,9 +311,9 @@ rg -n "menu-surface-fill|radius-sm" packages/client/ui-theme/src/styles
 
 **查阅型说明**（格式表、字段表）：做成**整行卡片、默认折叠、点标题展开**，放在页面页签行下方、两栏之上（横跨导航列与内容列），不属于任何一栏；展开后多栏排布、卡内滚动（`min(40vh,380px)`），不吃掉列表高度。
 
-**workspace-mods（工作台配置）先例**：入口 `sidebar.panellist` 的 `id` 为 `workspace-mods`、`order` 50、`label` 返回「工作台配置」、组件是自绘 SVG 图标（`ConfigSidebarGlyph`，接 `{ size, active }`，选中态右上协作节点填实）；`main` 的 `key` 同 id，`inject` face 返回 `{ presentation: 'panel', closePanel }`，**无 `layout` 服务时省略 `closePanel`**（页头因此不渲染关闭钮）。页面根带 `data-config-page="workspace-mods"`，骨架自上而下是页头（34×34 图标内放 18px 图标、标题「工作台配置」16/24 600、说明 12/18）、固定页签行（`12px 22px 10px` 内距，轨道几何同「页面页签行」）、可滚动卡片流（`12px 22px 26px` 内距、卡间距 14px）与固定页脚。四个页签（侧栏显示 / 会话与消息 / Git 工作树 / 子代理）各自持有草稿、脏判定、保存 / 还原按钮与状态行；面板全部挂载、用 `hidden` 切换，切页签不丢草稿。卡片沿用 0.5px `border-l4` + `bg-layer-1` + `radius-lg`、卡头 `12px 16px`（标题 13/20 600、描述 12/18 `label-tertiary`、0.5px 底部分隔线）、正文 `10px 16px 14px`（字段间距 12px）；字段标签 13/20 `label-secondary`，提示 / 不可用原因 / 状态行 12/18，数字输入用 `type="text"` + `inputMode="numeric"`，子代理条目是卡片内的 `bg-layer-2` 小卡（`radius-md`、12px 内距）。
+**workspace-mods（工作台配置）先例**：入口 `sidebar.panellist` 的 `id` 为 `workspace-mods`、`order` 50、`label` 返回「工作台配置」、组件是自绘 SVG 图标（`ConfigSidebarGlyph`，接 `{ size, active }`，选中态右上协作节点填实）；`main` 的 `key` 同 id，`inject` face 返回 `{ presentation: 'panel', closePanel }`，**无 `layout` 服务时省略 `closePanel`**（页头因此不渲染关闭钮）。页面根带 `data-config-page="workspace-mods"`，骨架自上而下是页头（34×34 图标内放 18px 图标、标题「工作台配置」16/24 600、说明 12/18）、固定页签行（`12px 22px 10px` 内距，轨道几何同「页面页签行」）、可滚动卡片流（`12px 22px 26px` 内距、卡间距 14px）与固定页脚。带草稿的页签（侧栏显示 / 会话与消息 / Git 工作树 / 子代理）各自持有草稿、脏判定、保存 / 还原按钮与状态行，工作组页签无草稿、只放打开工作组管理对话框的入口；面板全部挂载、用 `hidden` 切换，切页签不丢草稿。卡片沿用 0.5px `border-l4` + `bg-layer-1` + `radius-lg`、卡头 `12px 16px`（标题 13/20 600、描述 12/18 `label-tertiary`、0.5px 底部分隔线）、正文 `10px 16px 14px`（字段间距 12px）；字段标签 13/20 `label-secondary`，提示 / 不可用原因 / 状态行 12/18，数字输入用 `type="text"` + `inputMode="numeric"`，子代理条目是卡片内的 `bg-layer-2` 小卡（`radius-md`、12px 内距）。
 
-**页签动作行与状态行（workspace-mods）**：动作行在卡片流之后左对齐——`保存`（primary、`size="sm"`，保存中显示「保存中…」）+ `还原`（outline、`size="sm"`）+ 状态行；状态行 12/18 `label-secondary`，错误改 `state-error-primary` 且 `role="alert"`，无消息时按脏/净显示「有未保存的改动」/「已保存」。按钮禁用规则：**无改动或保存中时保存与还原都禁用**；保存中只禁用当前页签的按钮、其余页签互不阻塞。**保存只提交当前页签的动作**（`display` / `messaging` / `worktree-config` / `subagents`），非法输入先在校验阶段拦下、不发请求；失败保留草稿并把 Host 原文写进本页签状态行，成功用返回快照更新基线（已保存页签回宿主值、保存期间的新编辑保留、其余页签按干净/脏各自跟随或保留）。页脚左侧「重新读取」是 outline `size="sm"`，重新拉快照并丢弃四个页签全部未保存草稿（失败保留草稿、页脚状态行报错），`reloading` 或任一页签保存中时禁用；右侧常驻全局提示说明「草稿互相独立、保存只提交当前页签、重新读取丢弃全部草稿」，操作结果（info / ok / error）也显示在这里。加载 / 错误态同样保留页头与页签：正文首行给加载文字，错误态是「读取配置失败」卡 + 重试按钮。
+**页签动作行与状态行（workspace-mods）**：动作行在卡片流之后左对齐——`保存`（primary、`size="sm"`，保存中显示「保存中…」）+ `还原`（outline、`size="sm"`）+ 状态行；状态行 12/18 `label-secondary`，错误改 `state-error-primary` 且 `role="alert"`，无消息时按脏/净显示「有未保存的改动」/「已保存」。按钮禁用规则：**无改动或保存中时保存与还原都禁用**；保存中只禁用当前页签的按钮、其余页签互不阻塞。**保存只提交当前页签的动作**（`display` / `messaging` / `worktree-config` / `subagents`），非法输入先在校验阶段拦下、不发请求；失败保留草稿并把 Host 原文写进本页签状态行，成功用返回快照更新基线（已保存页签回宿主值、保存期间的新编辑保留、其余页签按干净/脏各自跟随或保留）。页脚左侧「重新读取」是 outline `size="sm"`，重新拉快照并丢弃全部未保存草稿（失败保留草稿、页脚状态行报错），`reloading` 或任一页签保存中时禁用；右侧常驻全局提示说明「草稿互相独立、保存只提交当前页签、重新读取丢弃全部草稿」，操作结果（info / ok / error）也显示在这里。加载 / 错误态同样保留页头与页签：正文首行给加载文字，错误态是「读取配置失败」卡 + 重试按钮。
 
 **实测基线**（窗口 2238×1004、DPR 1；仅 SCC / SMC 两个页面实测）：SCC 与 SMC 页头都是 70px 内容 + 1px 底部分隔线；SMC 正文 `.split` 高 810px（页头到页脚之间全部用上）；宿主 `role=switch` 关掉技能后，下一轮 catalog 里该技能消失（真机证据）。
 

@@ -967,7 +967,7 @@ export function createProfileRuntime(ctx: HostContext, store: StateStore, kit: S
       // - 宿主提供继承层名单(旧版 `view().restrictableNames`) → 名单里没有 = 背后实现已卸载;
       // - 0.3.0 没有那个面 → 只能看完整表,而占位本身就在表里(agent 作用域的注册遮着同名工具),
       //   所以「背后实现卸载」这一档分不出来,按「还在」保守处理:宁可留一个仍可执行的占位,
-      //   也不要把还在的工具撤掉(见 src/host/AGENTS.md 的已知限制)。
+      //   也不要把还在的工具撤掉(见 docs/host-tools-and-catalog.md「延迟占位只能增量刷新」)。
       for (const [toolName, record] of [...entry.deferred]) {
         const backed = inherited === null || inherited.has(toolName)
         if (backed && plan.deferred.has(toolName)) continue

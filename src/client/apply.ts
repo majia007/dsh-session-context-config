@@ -6,7 +6,7 @@
  * 面板的关闭动作由 main 槽位的 inject face 提供 closePanel。
  *
  * 样式不再走 ctx.effect 注入:CSS Modules 的注入器模块在 factory 执行时写入
- * 带 tag 的 <style>(幂等),视觉与旧版一致;详见 AGENTS.md 偏差清单。
+ * 带 tag 的 <style>(幂等),视觉与旧版一致;详见 docs/dsh-web-ui.md §2.6 与 §4。
  */
 import { createElement as h } from 'react'
 import { ConfigPanel } from './panel/ConfigPanel.ts'

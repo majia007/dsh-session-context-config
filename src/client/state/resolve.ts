@@ -1,6 +1,6 @@
 /**
  * 档位解析(与 Host 同一套规则)——跨端同规则双份的 client 侧。
- * 改这里必须同步 src/host/tools.ts 的 effectiveState,规则原文见 AGENTS.md。
+ * 改这里必须同步 src/host/tools.ts 的 effectiveState,规则原文见 docs/host-tools-and-catalog.md「四级状态解析（位置即优先级）」。
  */
 import { isReservedTool } from '../../tool-names.ts'
 import type { CatalogTool, Profile, Snapshot } from '../contract/types.ts'

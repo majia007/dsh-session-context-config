@@ -1,7 +1,7 @@
 /**
  * 档位模型的常量:状态字面量、组表、通道表与内置档位。
  *
- * Host 与 Client 各自持有一份同规则的档位解析(见 AGENTS.md「跨端同规则双份」),
+ * Host 与 Client 各自持有一份同规则的档位解析(见 AGENTS.md「默认行为与跨模块契约」),
  * 这里只放 Host 侧;Client 那份在 src/client/state/resolve.ts,改一侧必须同步另一侧。
  */
 import { BASELINE_DEFAULTS, type BaselineFlags } from '../baseline.ts'
