@@ -69,6 +69,8 @@ export interface Profile {
   dedupeReadInstructions?: boolean
   /** 输出截断后是否自动续轮;缺省 false=宿主原样(停在提示行等人发「继续」)。 */
   autoContinueOnMaxTokens?: boolean
+  /** 是否自动修复工具调用参数里的闭合双引号错位;缺省 false=宿主原样。 */
+  repairToolArgumentQuotes?: boolean
   /**
    * 新发现的注入消息类型默认拦截:缺省 false = 放行。
    * true 时首次见到某个 `source.kind` 就拦下并记一条 `off`,false 则放行并记一条 `on`;

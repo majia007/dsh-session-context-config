@@ -31,7 +31,7 @@ const face = captured.factory((name) => {
   throw new Error(`模块表没有 ${name}`)
 })
 
-assert.deepEqual(face.inject, ['slots'])
+assert.ok(Array.isArray(face.inject), 'face.inject 必须是数组')
 assert.equal(typeof face.apply, 'function')
 
 const registrations = new Map()

@@ -96,6 +96,13 @@ export interface ContextProfile {
    */
   autoContinueOnMaxTokens: boolean
   /**
+   * 工具调用参数「闭合双引号错位」自动修复(默认 false = 宿主原样):
+   * 模型把闭合引号提前落在末尾内容字符之前(如 `"abc"d` 本应 `"abcd"`)时,
+   * 在 llm/stream 上把工具调用参数修成合法 JSON 再交给工具执行;
+   * 修不成合法对象就原样报错(见 host/tool-args-repair.ts)。
+   */
+  repairToolArgumentQuotes: boolean
+  /**
    * 新发现的注入消息类型默认拦截(默认 false = 放行)。
    *
    * pre-step 第一次见到某个 `source.kind` 时按它当场决策并写进 `channels`:拦截记 `off`
@@ -380,6 +387,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeSkillToolResults: true,
     dedupeReadInstructions: true,
     autoContinueOnMaxTokens: true,
+    repairToolArgumentQuotes: true,
     autoBlockNewChannels: false,
     windowsPathNote: true,
     askUserTimeout: -1,
@@ -413,6 +421,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeSkillToolResults: true,
     dedupeReadInstructions: true,
     autoContinueOnMaxTokens: true,
+    repairToolArgumentQuotes: true,
     autoBlockNewChannels: false,
     windowsPathNote: true,
     askUserTimeout: -1,
@@ -446,6 +455,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeSkillToolResults: true,
     dedupeReadInstructions: true,
     autoContinueOnMaxTokens: true,
+    repairToolArgumentQuotes: true,
     autoBlockNewChannels: false,
     windowsPathNote: true,
     askUserTimeout: -1,
@@ -492,6 +502,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeSkillToolResults: true,
     dedupeReadInstructions: true,
     autoContinueOnMaxTokens: true,
+    repairToolArgumentQuotes: true,
     autoBlockNewChannels: false,
     windowsPathNote: true,
     askUserTimeout: -1,
@@ -541,6 +552,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeSkillToolResults: true,
     dedupeReadInstructions: true,
     autoContinueOnMaxTokens: true,
+    repairToolArgumentQuotes: true,
     autoBlockNewChannels: true,
     windowsPathNote: true,
     askUserTimeout: -1,
@@ -592,6 +604,7 @@ export const DEFAULT_PROFILES: ContextProfile[] = [
     dedupeSkillToolResults: false,
     dedupeReadInstructions: false,
     autoContinueOnMaxTokens: false,
+    repairToolArgumentQuotes: false,
     autoBlockNewChannels: true,
     windowsPathNote: true,
     groups: {

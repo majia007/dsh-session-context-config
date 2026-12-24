@@ -33,6 +33,7 @@ import { createProfilesService } from './host/profiles-service.ts'
 import { ROUTES, createRoutes } from './host/routes.ts'
 import { createSessionKit } from './host/sessions.ts'
 import { createSourceIndex } from './host/sources.ts'
+import { repairToolArgumentStream, type ToolArgumentChunk } from './host/tool-args-repair.ts'
 import { createSectionSources } from './host/section-sources.ts'
 import { effectiveAssignmentOf, lastUsedFor, messageOf, recordedProfileIdOf, recordSession, validProfileIdOf } from './host/state.ts'
 import { createStateStore } from './host/state-store.ts'
@@ -256,6 +257,32 @@ export function apply(ctx: HostContext): void {
   function assignedProfileIdOf(sessionId: string | null): string | null {
     return effectiveAssignmentOf(store.state, sessionId)
   }
+
+  /**
+   * 工具调用参数「闭合双引号错位」自动修复(档位开关 repairToolArgumentQuotes,默认关)。
+   *
+   * 落点是 llm/stream waterfall:DeepSeek Messages 在 block-end 带原始参数、随后校验抛错,
+   * pi-ai 对出错调用不发 block-end、只在 tool-call-delta 里累积原始参数并在 finish 报错;
+   * 这里在宿主校验之前改写 chunk。按 options.sessionId 找回 live agent 再走 profileOf
+   * (根会话与显式指派的子代理按各自档位;未指派子代理不介入),拿不到档位就原样放行。
+   */
+  const llmStream = ((...args: never[]) => {
+    const options = args[0] as { sessionId?: unknown } | undefined
+    const next = args[1] as (() => AsyncIterable<ToolArgumentChunk>) | undefined
+    if (typeof next !== 'function') return options
+    let enabled = false
+    try {
+      const sessionId = typeof options?.sessionId === 'string' ? options.sessionId : null
+      const agent = kit.agentFor(sessionId)
+      const profile = agent ? profileOf(agent) : null
+      enabled = profile?.repairToolArgumentQuotes === true
+    } catch (error) {
+      note('tool argument repair', error)
+    }
+    return enabled ? repairToolArgumentStream(next()) : next()
+  }) as unknown as (...args: never[]) => unknown
+  // global:true 与 llm/stream 其它监听器同口径:流式请求跨作用域派发。
+  ctx.on('llm/stream', llmStream, { global: true })
 
   /**
    * 输出 token 上限截断后的自动续轮(档位开关 autoContinueOnMaxTokens,默认关)。

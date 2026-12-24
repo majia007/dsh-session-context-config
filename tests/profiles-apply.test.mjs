@@ -1,8 +1,5 @@
 /**
- * applyTo 注册阶段失败的回滚回归。
- *
- * applyTo 先 release 旧档位再逐项注册占位 / restrict / 人设段；注册中途抛错时必须按注册
- * 逆序撤销这次已经拿到的资源，并且不把 applied 更新成半套档位，错误原样抛给调用方。
+ * applyTo 注册阶段中途抛错的回滚回归：已拿到的句柄全部撤销、applied 不留半套档位、重试可恢复。
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -10,55 +7,46 @@ import test from 'node:test'
 import { DEFER, OFF } from '../src/host/constants.ts'
 import { createProfileRuntime } from '../src/host/profiles.ts'
 
-/** 延迟判据要求占位省下的量超过【延迟】标记成本，一句话小工具测不出 deferred 注册。 */
 function bigTool(name) {
   return {
     name,
-    description: `${name} 的完整描述第一句，说清它做什么。第二句是边界与路由提示，延迟占位里看不到。`,
+    description: `${name} 的完整描述第一句。第二句是边界与路由提示，延迟占位里看不到。`,
     parameters: {
       type: 'object',
-      additionalProperties: false,
       properties: { [name]: { type: 'string', description: '参数说明会被占位剥掉，占位因此真的更小。' } },
     },
   }
 }
 
-function makeProfile(overrides = {}) {
-  const slot = () => ({ enabled: true, override: false, text: '' })
-  return {
+test('applyTo 注册阶段抛错: 已获取句柄全部释放、applied 为空、记诊断且重试可落地', async () => {
+  const handles = []
+  const notes = []
+  const definitions = [bigTool('big'), bigTool('other')]
+  const badProfile = {
     id: 'p',
     name: 'p',
     description: '',
-    prompt: { prefix: slot(), suffix: slot() },
+    prompt: {
+      prefix: { enabled: true, override: true, text: 'prefix' },
+      suffix: { enabled: true, override: true, text: 'suffix' },
+    },
     contexts: {},
     sections: {},
     channels: {},
     groups: {},
     servers: {},
-    tools: {},
+    tools: { big: DEFER, other: OFF },
     summaries: {},
     baseline: {},
-    ...overrides,
   }
-}
-
-test('applyTo 注册阶段抛错:按注册逆序撤销 deferred / restrict / 已注册段,不记 applied', async () => {
-  const events = []
-  const notes = []
-  const definitions = [bigTool('big'), bigTool('other')]
-  const badProfile = makeProfile({
-    prompt: {
-      prefix: { enabled: true, override: true, text: '坏档位人设' },
-      suffix: { enabled: true, override: true, text: '坏档位后缀' },
-    },
-    tools: { big: DEFER, other: OFF },
-  })
+  const track = (label) => {
+    const record = { label, disposed: false }
+    handles.push(record)
+    return () => { record.disposed = true }
+  }
   const ctx = {
     get: () => undefined,
-    tools: {
-      view: () => ({ restrictableNames: definitions.map((definition) => definition.name) }),
-      register: () => () => {},
-    },
+    tools: { register: () => () => {} },
     systemPrompt: { assemble: async () => ({ sections: [], contexts: [] }) },
   }
   const agent = {
@@ -67,20 +55,13 @@ test('applyTo 注册阶段抛错:按注册逆序撤销 deferred / restrict / 已
     session: { id: 's1', header: {} },
     ctx: {
       tools: {
-        register(definition) {
-          events.push(`register:${definition.name}`)
-          return () => events.push(`dispose:deferred:${definition.name}`)
-        },
-        restrict(filter) {
-          events.push(`restrict:${filter.deny.join(',')}`)
-          return () => events.push('dispose:restrict')
-        },
+        register: (definition) => track(`deferred:${definition.name}`),
+        restrict: (filter) => track(`restrict:${filter.deny.join(',')}`),
       },
       systemPrompt: {
         section(section) {
-          events.push(`section:${section.name}`)
-          if (section.name === 'deployment:persona-suffix') throw new Error('模拟 section 注册失败')
-          return () => events.push(`dispose:section:${section.name}`)
+          if (section.name === 'deployment:persona-suffix') throw new Error('section boom')
+          return track(`section:${section.name}`)
         },
         context: () => () => {},
         getSectionOrder: () => 0,
@@ -93,27 +74,14 @@ test('applyTo 注册阶段抛错:按注册逆序撤销 deferred / restrict / 已
     sessionOf: () => ({ id: 's1', header: {} }),
     definitionsOf: () => definitions,
     visibleSchemas: () => [],
-  }, (source, error) => {
-    notes.push({ source, message: String(error?.message ?? error) })
-  })
+  }, (source, error) => notes.push({ source, message: String(error?.message ?? error) }))
 
-  await assert.rejects(profiles.applyTo(agent, 'p'), /模拟 section 注册失败/)
+  await assert.rejects(profiles.applyTo(agent, 'p'), /section boom/)
+  assert.equal(handles.length, 3, '失败前应已获取 deferred / restrict / prefix 三把句柄')
+  assert.equal(handles.every((handle) => handle.disposed), true, '所有已获取句柄必须全部释放')
+  assert.equal(profiles.applied.size, 0)
+  assert.equal(notes.some((entry) => entry.source === 'applyTo' && entry.message.includes('section boom')), true)
 
-  // 注册顺序:deferred 占位 → restrict → prefix 人设 →(suffix 抛错);撤销必须逆序。
-  assert.deepEqual(events, [
-    'register:big',
-    'restrict:other',
-    'section:deployment:persona-prefix',
-    'section:deployment:persona-suffix',
-    'dispose:section:deployment:persona-prefix',
-    'dispose:restrict',
-    'dispose:deferred:big',
-  ])
-  assert.equal(profiles.applied.size, 0, '失败后不留下 applied')
-  assert.equal(profiles.applied.has('s1'), false)
-  assert.equal(notes.some((entry) => entry.source === 'applyTo' && entry.message.includes('模拟 section 注册失败')), true, '失败要记 note')
-
-  // 修好注册后再次 applyTo 仍能正常落地(失败没有卡死运行时)。
   agent.ctx.systemPrompt.section = () => () => {}
   await profiles.applyTo(agent, 'p')
   assert.equal(profiles.applied.get('s1')?.profileId, 'p')

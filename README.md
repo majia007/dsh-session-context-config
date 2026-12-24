@@ -58,6 +58,7 @@ dsh plugin --profile <profile> add @jia-tools/dsh-session-context-config
   dedupeReadInstructions: false,                            // 可选：已读工作区指令去重
   askUserTimeout: -1,                                       // 可选：-1 不设期限，N = N 秒后返回 pending
   autoContinueOnMaxTokens: false,                           // 可选：输出截断后自动续轮
+  repairToolArgumentQuotes: false,                          // 可选：工具调用参数闭合双引号错位自动修复
   windowsPathNote: true,                                    // 可选：交付物段是否追加 Windows 路径说明（默认添加，仅 Windows 生效）
 }
 ```
@@ -116,7 +117,7 @@ server = 关闭       → 关闭
 - **内置 Web 工具**：`web_search` / `web_fetch` 在 MCP 未关闭的档位（Full / Standard / Balanced / Lite）与 MCP 中的等效工具一起延迟；Zen / Chat 的 MCP 关闭，两者随之隐藏。`apply_patch` 随 `files` 组默认开启。
 - **人设与附加规则**：Full / Standard / Balanced 沿用部署人设，六段附加规则与自定义寄语全开；Lite / Zen 前置使用精简版 `LITE_PROMPT`（首句沿用宿主默认人设 `You are a coding agent powered by the {{model}} model.`，规则只留宿主工具提示未覆盖的内容：shell 列目录与运行命令（不用于枚举文件或搜内容）、回答简洁与长任务放后台），后缘关闭，附加规则全关；Chat 双槽位与附加规则全关。
 - **上下文与注入**：六档统一关闭 `harness:source` 与 `app:web-surface`。除 Chat 外保留 `sandbox:policy`、`approval:policy`（按会话动态生成当前策略说明；完全权限下说明不限制修改、审批自动拒绝，是模型判断边界的唯一来源）。Lite 打开环境事实（platform / shell / git）；Zen / Chat 关闭环境事实与 workspace-mods 扩展上下文——Zen 的设计原则是**可经命令行获取、又非所有任务必需的信息不默认注入**。Zen 保留 `ui:deliverable-file-references` 段，在 `present` 不可用时仍提供 Markdown 链接格式说明（Windows 路径尤其需要）。
-- **行为增强**：Full / Standard / Balanced / Lite / Zen 默认开启注入消息前置、两类技能正文去重、已读工作区指令去重、输出截断自动续轮与问询永不超时；Chat 保持宿主默认。Zen / Chat 默认拦截新发现的注入类型（`channels` 里已记录的 `on` 项作为白名单）。
+- **行为增强**：Full / Standard / Balanced / Lite / Zen 默认开启注入消息前置、两类技能正文去重、已读工作区指令去重、输出截断自动续轮、工具参数引号错位修复与问询永不超时；Chat 保持宿主默认。Zen / Chat 默认拦截新发现的注入类型（`channels` 里已记录的 `on` 项作为白名单）。
 - **CUA 与保留名**：Computer Use 的 `cua` 与 `cua_run_code` 同属独立的 `cua` 组——Full / Standard / Balanced 延迟，Lite / Zen / Chat 关闭。`run_code` 是宿主保留名，任何档位都关不掉、延迟不掉；讲它用法的 `tools:ptc-only` / `tools:sdk` 引导段同理保留。
 - **新建档位**：两种入口都只改面板草稿，保存前不写状态文件，也不会切换当前会话的档位。
 - **档位顺序**：页签行右侧的「左移 / 右移」把**当前激活的档位**在页签里挪一位（首位不能左移、末位不能右移）。这个顺序就是状态文件里 `profiles` 的数组顺序，页签、新会话 chip 与会话头部弹层都按它排列。调整只改草稿，点「保存」才落盘，「重新读取」会丢弃。
@@ -141,7 +142,7 @@ server = 关闭       → 关闭
 
 `ui:deliverable-file-references` **不绑工具**：它一半是文件链接格式规则（`present` 关掉后仍有用），仍由你单独开关。计划模式的 `plan:policy` / `plan:status` 是规则声明（限制在宿主侧执行），随 `exit_plan_mode` 工具的终态自动注入或移除，不单独配置。
 
-### DSH 默认行为（六个改写开关）
+### DSH 默认行为（七个改写开关）
 
 这里的开关语义与其它卡相反：**开启 = 本插件介入，关闭 = 宿主原样**。根会话按自己的档位生效，显式指派的子代理按指派档位生效；其中「输出截断后自动续轮」仍是根专属（子代理含显式指派都不自动续轮）。
 
@@ -153,6 +154,7 @@ server = 关闭       → 关闭
 | 已读工作区指令去重 | `dedupeReadInstructions`（`false`） | 模型用 `read` 整份读过的 AGENTS.md 再被注入 `Additional instructions from:` 时跳过（含长行/大小上限截断；根会话与有有效显式指派的子代理按各自会话生效） |
 | 调整 ask_user_question 超时时间 | `askUserTimeout`（未设置 = 不介入）+ `askUserTimeoutMode`（`pending`） | 接管等待：秒数留空 = 不设期限；填 N = N 秒后按模式落地——`pending` 返回 pending、问题仍可回答；`auto` 按推荐项结算、问题出队 |
 | 输出截断后自动续轮 | `autoContinueOnMaxTokens`（`false`） | 因输出 token 上限截断时自动发「继续」，连续 3 次超长就停 |
+| 工具参数引号错位修复 | `repairToolArgumentQuotes`（`false`） | 模型把闭合双引号提前落在末尾内容字符之前时（如 `"pwsh-…e"1`），在请求交给工具执行前把引号挪回字符串末尾（`"pwsh-…e1"`）；修不成合法 JSON 对象就保持宿主原样，仍按失败重试或报错 |
 
 `injectDuplicateSkills` 的值与开关相反：`true` = 宿主默认（注入），`false` = 去重开启。
 
@@ -226,6 +228,16 @@ server = 关闭       → 关闭
 - **已排队的输入优先**：轮次结束时已有排队的下一轮输入，就不再追加续轮，那一轮照常进行。
 - 计数只在本进程内、按会话保存；重启桌面或恢复会话后重新计。关闭本项或该会话未套档位时也会清掉计数。
 - 只作用于当前档位的根会话，子代理（含显式指派的子代理）不自动续轮。
+
+#### 工具参数引号错位修复
+
+模型生成工具参数时偶发把字符串的闭合双引号提前落在最后一个字符之前，例如 `{"job_id": "pwsh-44a0aeb9c54447e"1}` 本应是 `{"job_id": "pwsh-44a0aeb9c54447e1"}`。宿主原本把这种参数按 `INVALID_TOOL_ARGUMENTS` 重新请求，耗尽重试后整轮失败。开启本项后：
+
+- 在模型流（`llm/stream`）上拦截工具调用参数，只处理「闭合双引号提前落在内容字符之前」这一种错位：把错位的引号丢掉、在字符串末尾（分隔符之前）补回闭合引号。修完是合法 JSON 对象才交给工具执行，参数里其它内容不动。
+- 只修这一种错位：未转义的内引号不按转义处理，其它 JSON 错误（缺括号、非对象参数等）原样放行；修不成合法 JSON 对象时保持宿主原样，照常按失败重试或报错。
+- 在宿主校验参数之前改写，所以修复成功的请求直接进入工具执行，不再触发一次失败重试。两条模型路由都覆盖：DeepSeek Messages 用 `block-end` 的原始参数，pi-ai 从 `tool-call-delta` 累积原始参数并在错误 finish 处补出 `block-end`。
+- 作用域按档位：根会话按当前档位生效，显式指派的子代理按指派档位生效；未指派子代理不介入（与其它默认行为开关一致）。只改工具调用参数，不改系统提示词、工具定义或已合法的参数。
+- 已知代价：修复成功的那条模型回答没有提供商原生 replay metadata（推理签名、响应 id 等），下次请求按普通历史重放；经 DeepSeek Messages 路由修复的请求没有 usage 记录（适配器在校验失败时还没上报用量），本轮统计会少计这一次。
 
 ### 系统提示词
 

@@ -767,13 +767,15 @@ check('默认行为卡走统一卡头（标题 + 说明 + 分割线），且不�
   && behaviorCard()?.querySelector('.cp-msgBadge') === null)
 const cardsNow = [...panel.querySelectorAll('.cp-card')]
 check('默认行为卡排在系统提示词卡之前', cardsNow[cardsNow.indexOf(behaviorCard()) + 1]?.querySelector('.cp-msgCardTitle')?.textContent === '系统提示词')
-check('六条行为开关默认关闭（保持宿主默认行为），且是 role=switch 不是复选行', behaviorSwitches().length === 6
+check('七条行为开关默认关闭（保持宿主默认行为），且是 role=switch 不是复选行', behaviorSwitches().length === 7
   && behaviorSwitches().every((input) => input.checked === false && input.getAttribute('role') === 'switch' && input.getAttribute('aria-checked') === 'false'))
 check('行为开关用轨道样式（cp-switchInput）', behaviorSwitches().every((input) => input.classList.contains('cp-switchInput')))
 check('状态文案紧跟标题（段/上下文与行为行共用 cp-segmentMeta，提问行用 cp-askMeta）',
-  behaviorCard()?.querySelectorAll('.cp-segmentMeta').length === 5
+  behaviorCard()?.querySelectorAll('.cp-segmentMeta').length === 6
   && behaviorCard()?.querySelector('.cp-askMeta') !== null
   && behaviorCard()?.querySelector('.cp-behaviorMeta') === null)
+check('新增工具参数引号错位修复开关', [...(behaviorCard()?.querySelectorAll('.cp-segmentLabel') ?? [])]
+  .some((label) => label.textContent === '工具参数引号错位修复'))
 const askRow = () => behaviorCard()?.querySelector('.cp-askRow')
 check('调整 ask_user_question 超时时间：标题带实际工具名，开关右侧写实际生效效果（不介入时只写宿主原样）', askRow()?.querySelector('.cp-askLabel')?.textContent === '调整 ask_user_question 超时时间'
   && askRow()?.querySelector('.cp-askMeta')?.textContent === '不介入，宿主原样', askRow()?.querySelector('.cp-askMeta')?.textContent)

@@ -858,6 +858,7 @@ export function DefaultBehaviorCard({ profile, patch, askUser }: { profile: Prof
   const dedupeSkillTool = profile.dedupeSkillToolResults === true
   const dedupeRead = profile.dedupeReadInstructions === true
   const autoContinue = profile.autoContinueOnMaxTokens === true
+  const repairQuotes = profile.repairToolArgumentQuotes === true
   // ask_user_question:官方参数结构没变才允许改写(Host 在每次快照里现算)。
   // 开关 = 本插件是否接管等待;秒数 = 接管后的等待时长(留空 = 不设期限,落 -1)。
   const askTimeout = typeof profile.askUserTimeout === 'number' ? profile.askUserTimeout : undefined
@@ -1013,6 +1014,16 @@ export function DefaultBehaviorCard({ profile, patch, askUser }: { profile: Prof
       meta: autoContinue ? '自动续轮' : '宿主原样',
       desc: '模型回答因达到输出 token 上限被截断时，自动续一轮让模型接着输出，不必手动发「继续」。连续 3 次都因超长退出就停下；中间任何一次正常结束都会重置计数。',
       tooltip: '续轮以本插件自己的来源发送，不冒充人类输入。计数只在本进程内、按会话保存，重启或恢复会话后重新计；只作用于当前档位的根会话，子代理（含显式指派的子代理）不自动续轮。',
+    }),
+    h(SwitchRow, {
+      checked: repairQuotes,
+      onChange: (checked) => patch((target) => {
+        target.repairToolArgumentQuotes = checked
+      }),
+      title: '工具参数引号错位修复',
+      meta: repairQuotes ? '自动修复' : '宿主原样',
+      desc: '模型生成工具调用参数时，偶尔会把闭合双引号提前落在最后一个字符之前（如 {"job_id": "pwsh-44a0aeb9c54447e"1}）。开启后，请求交给工具执行前自动把错位的引号挪到字符串末尾（{"job_id": "pwsh-44a0aeb9c54447e1"}）；修复结果不是合法 JSON 对象就保持宿主原样，仍按失败重试或报错。',
+      tooltip: '只修闭合双引号提前落在内容字符前这一种错位，不改写已经合法的参数，也不转义字符串内的引号。在模型流（llm/stream）上改写工具调用参数后按正常工具调用执行。修复后的那条回答不带提供商原生 replay metadata，下次请求按普通历史重放；经 DeepSeek Messages 路由修复的请求拿不到 usage。',
     }),
   )
 }

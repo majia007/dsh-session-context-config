@@ -80,6 +80,7 @@ function allOnProfile(id: string, name: string): Profile {
     dedupeSkillToolResults: false,
     dedupeReadInstructions: false,
     autoContinueOnMaxTokens: false,
+    repairToolArgumentQuotes: false,
     autoBlockNewChannels: false,
     windowsPathNote: true,
     groups: {},

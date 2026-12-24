@@ -36,6 +36,7 @@ test('默认预设：full / standard / balanced 沿用部署人设，附加规�
     assert.equal(profile.dedupeSkillToolResults, true, `${id} skill 结果去重`)
     assert.equal(profile.dedupeReadInstructions, true, `${id} 已读工作区指令去重`)
     assert.equal(profile.autoContinueOnMaxTokens, true, `${id} 截断续轮`)
+    assert.equal(profile.repairToolArgumentQuotes, true, `${id} 工具参数引号错位修复`)
     assert.equal(profile.autoBlockNewChannels, false, `${id} 不默认拦截新类型`)
     assert.equal(profile.windowsPathNote, true, `${id} 追加 Windows 路径说明`)
     assert.equal(profile.askUserTimeout, -1, `${id} 不设问询超时`)
@@ -113,6 +114,7 @@ test('默认预设：Lite 保留 skill 入口、Web 延迟并开启环境事实'
   assert.equal(lite.baseline.custom, false)
   assert.equal(lite.injectDuplicateSkills, false)
   assert.equal(lite.autoBlockNewChannels, false)
+  assert.equal(lite.repairToolArgumentQuotes, true, 'Lite 开启工具参数引号错位修复')
   assert.equal(lite.askUserTimeout, -1)
   assert.equal(lite.channels['skill-catalog'], ON)
 })
@@ -166,6 +168,7 @@ test('默认预设：Chat 全关（仅宿主保留名 run_code 及其引导段�
   assert.equal(chat.channels['model-selection'], OFF)
   assert.equal(chat.autoBlockNewChannels, true)
   assert.equal(chat.baseline.contract, false)
+  assert.equal(chat.repairToolArgumentQuotes, false)
   assert.equal(chat.askUserTimeout, undefined)
 })
 
@@ -265,6 +268,7 @@ test('默认预设：行为改写开关按档位取值，不统一置否', () =>
     assert.equal(profile.injectedFirst, true, `${id} 前置注入消息`)
     assert.equal(profile.dedupeReadInstructions, true, `${id} 跳过已读工作区指令`)
     assert.equal(profile.autoContinueOnMaxTokens, true, `${id} 截断后自动续轮`)
+    assert.equal(profile.repairToolArgumentQuotes, true, `${id} 工具参数引号错位修复`)
     assert.equal(profile.askUserTimeout, -1, `${id} 不设问询超时`)
   }
   assert.equal(profileById('lite').dedupeSkillToolResults, true)
@@ -274,5 +278,6 @@ test('默认预设：行为改写开关按档位取值，不统一置否', () =>
   assert.equal(chat.injectedFirst, false)
   assert.equal(chat.dedupeSkillToolResults, false)
   assert.equal(chat.dedupeReadInstructions, false)
+  assert.equal(chat.repairToolArgumentQuotes, false)
   assert.equal(chat.askUserTimeout, undefined)
 })

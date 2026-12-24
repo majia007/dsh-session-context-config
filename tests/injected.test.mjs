@@ -6,6 +6,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { collectInjected, createInjectedMessages } from '../src/host/injected.ts'
+import { AUTO_CONTINUE_SOURCE, AUTO_CONTINUE_TEXT } from '../src/host/max-tokens-continue.ts'
 
 const text = (value) => [{ type: 'text', text: value }]
 
@@ -52,6 +53,15 @@ test('collectInjected:历史里同 kind 计数累加,超长正文截断且标记
   assert.equal(entries[0].chars, long.length)
   assert.equal(entries[0].text.length, 4000)
   assert.equal(entries[0].truncated, true)
+})
+
+test('observe:自动续轮消息不进「其他注入消息」清单', () => {
+  const inventory = createInjectedMessages()
+  inventory.observe([
+    { role: 'user', source: { kind: AUTO_CONTINUE_SOURCE }, content: text(AUTO_CONTINUE_TEXT) },
+    { role: 'user', source: { kind: 'other-plugin' }, content: text('别的插件注入') },
+  ], 'demo')
+  assert.deepEqual(inventory.list('demo').map((entry) => entry.kind), ['other-plugin'])
 })
 
 
