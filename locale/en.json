@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Session context config",
-    "description": "Choose the tools and system prompt a new session receives. Existing conversations are left untouched."
+    "description": "Reusable context profiles for DSH: control tool deferral, system prompts, injected context filtering, and runtime behavior overrides across sessions."
   }
 }
