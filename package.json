@@ -3,7 +3,7 @@
   "version": "1.7.0",
   "license": "MIT",
   "author": "Jia",
-  "description": "Context profiles for new sessions: choose the tools and the system prompt each new conversation receives.",
+  "description": "Reusable context profiles for DSH: control tool deferral, system prompts, injected context filtering, and runtime behavior overrides across sessions.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/majia007/dsh-session-context-config.git"
